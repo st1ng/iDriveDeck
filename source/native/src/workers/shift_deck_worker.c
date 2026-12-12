@@ -3,6 +3,7 @@
 #include "diagnostic_lease.h"
 #include "gauge_coexistence.h"
 #include "diag_link.h"
+#include "shift_hud.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <math.h>
@@ -45,12 +46,17 @@ int main(int argc, char **argv) {
     int sock, active, i, lost, speed_only=0;
     uint64_t speed_due=0;
     int last_speed=-1;
+    const char *hud_prefs=0, *hud_library=0;
+    static struct shift_hud hud;
+    int hud_on=0;
     for (i=1;i<argc;++i) {
         if (!strcmp(argv[i],"--host") && i+1<argc && !cfg.host) cfg.host=argv[++i];
         else if (!strcmp(argv[i],"--port") && i+1<argc) cfg.port=number(argv[++i],1,65535);
         else if (!strcmp(argv[i],"--speed-only")) speed_only=1;
         else if (!strcmp(argv[i],"--udp-port") && i+1<argc) udp_port=number(argv[++i],1,65535);
         else if (!strcmp(argv[i],"--cycles") && i+1<argc) cycles=number(argv[++i],1,1000);
+        else if (!strcmp(argv[i],"--clusterhud") && i+1<argc) hud_prefs=argv[++i];
+        else if (!strcmp(argv[i],"--clusterhud-lib") && i+1<argc) hud_library=argv[++i];
         else if (!strcmp(argv[i],"--transport") && i+1<argc && !strcmp(argv[i+1],"auto")) ++i;
         else if (!strcmp(argv[i],"--transport") && i+1<argc && !strcmp(argv[i+1],"hsfz")) { cfg.transport=DIAG_HSFZ; ++i; }
         else if (!strcmp(argv[i],"--transport") && i+1<argc && !strcmp(argv[i+1],"most")) { cfg.transport=DIAG_MOST; ++i; }
@@ -70,6 +76,8 @@ int main(int argc, char **argv) {
     dest.sin_family=AF_INET;
     dest.sin_port=htons((uint16_t)udp_port);
     inet_pton(AF_INET,"127.0.0.1",&dest.sin_addr);
+    /* ShiftDeck in the cluster and HUD when the clusterhud service is installed; LaunchDeck never. */
+    if (hud_prefs && !speed_only) hud_on=shift_hud_start(&hud,hud_prefs,hud_library)==0;
     while (diag_running && getppid()==parent && (!cycles || count<cycles) && !diag_link_lost(&link)) {
         struct drive_frame f;
         int rpm=-1,kph=-1,rc;
@@ -92,14 +100,17 @@ int main(int argc, char **argv) {
                 f.rpm=rpm;
                 f.kph=kph;
                 if (sendto(sock,&f,sizeof f,0,(struct sockaddr *)&dest,sizeof dest)!=(ssize_t)sizeof f) break;
+                if (hud_on) shift_hud_sample(&hud,f.sampled_ms,rpm,kph);
             }
             (void)diag_link_should_yield(&link,bd_mono_ms());
         }
         diag_link_tick(&link);
+        if (hud_on && shift_hud_step(&hud,bd_mono_ms())!=0) hud_on=0;
         ++count;
         elapsed=bd_mono_ms()-start;
         if (diag_running) poll(0,0,!up ? 25 : elapsed<20 ? (int)(20-elapsed) : 2);
     }
+    if (hud_on) shift_hud_stop(&hud);
     lost=diag_link_lost(&link);
     diag_link_close(&link);
     close(sock);

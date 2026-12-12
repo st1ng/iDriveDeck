@@ -30,7 +30,8 @@ worker() { c -Isrc/common -Isrc/ipc -Isrc/workers -O2 "$@" src/common/diag_link.
 worker src/workers/boost_deck_worker.c src/workers/boost_tone.c out/core.o -o out/boostdeck-collector-qnx
 worker src/workers/mhd_maps_worker.c src/common/gauge_core.c -o out/mhd-maps-qnx
 worker src/workers/exhaust_flap_worker.c out/core.o -o out/exhaust-flap-worker-qnx
-worker src/workers/shift_deck_worker.c out/core.o -o out/shift-deck-qnx
+# ShiftDeck opens libclusterhud.so at run time, only when the clusterhud service is installed.
+worker src/workers/shift_deck_worker.c src/workers/shift_hud.c src/common/clusterhud_bind.c out/core.o -o out/shift-deck-qnx
 worker src/workers/engine_codes_worker.c out/core.o -o out/engine-codes-qnx
 worker src/workers/bootmod3_suite_worker.c out/core.o -o out/bootmod3-qnx
 worker src/workers/mg_flasher_worker.c out/core.o -o out/mgflasher-qnx
@@ -40,6 +41,9 @@ worker src/workers/beamer_worker.c out/core.o -o out/beamer-qnx
 worker src/workers/road_jet_worker.c out/core.o -o out/road-jet-qnx
 
 worker src/workers/warm_deck_worker.c out/core.o -o out/warmdeck-collector-qnx
+
+# ShiftDeck's optional clusterhud client library, built in a clusterhud checkout (docs/CLUSTERHUD.md).
+if test -n "${CLUSTERHUD_LIB:-}"; then cp "$CLUSTERHUD_LIB" out/libclusterhud.so; fi
 
 # The desktop installer stages this static helper on the head unit.
 c -O2 -static fileops.c -o out/gaugedeck-fileops
