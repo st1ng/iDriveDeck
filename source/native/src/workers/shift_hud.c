@@ -3,90 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Display states. */
-enum { SHD_CLAIM, SHD_INFO, SHD_READY, SHD_IDLE, SHD_OFF };
+enum { ST_CAPS, ST_CLAIM, ST_PROBE, ST_READY, ST_OFF };
 
 static const char kAppDir[] = "/var/opt/hmi/data/ID5/Plugins/ShiftDeck";
-
-/* ---- the drawing ---------------------------------------------------------------------------- */
-
-static int speed_of(const struct shift_hud_view *v)
-{
-    return v->metric ? v->kph : (v->kph * 621371 + 500000) / 1000000;
-}
-
-/* Writes the longest form that fits in chars (0: no limit known). A number is never cut: a line too short
- * for even the brief form stays blank. */
-static void put_text(struct chs_drawing *d, uint8_t role, unsigned chars, const char *full, const char *brief)
-{
-    struct chs_draw_text *t = &d->text[d->n_text++];
-    const char *s = !chars || strlen(full) <= chars ? full : strlen(brief) <= chars ? brief : "";
-    t->role = role;
-    snprintf(t->text, sizeof t->text, "%s", s);
-}
-
-static void put_rect(struct chs_drawing *d, int x0, int y0, int x1, int y1, uint8_t tone, uint8_t flags)
-{
-    struct chs_draw_poly *p = &d->poly[d->n_poly++];
-    struct chs_pt *pt = &d->pt[d->n_pt];
-    p->first = d->n_pt;
-    p->n = 4;
-    p->tone = tone;
-    p->flags = flags;
-    pt[0].x = (int16_t)x0; pt[0].y = (int16_t)y0;
-    pt[1].x = (int16_t)x1; pt[1].y = (int16_t)y0;
-    pt[2].x = (int16_t)x1; pt[2].y = (int16_t)y1;
-    pt[3].x = (int16_t)x0; pt[3].y = (int16_t)y1;
-    d->n_pt = (uint16_t)(d->n_pt + 4);
-}
-
-int shift_hud_compose(const struct shift_hud_view *v, const struct chs_area_info *info, struct chs_drawing *d)
-{
-    static const uint8_t lines[] = {CHS_TEXT_LINE1, CHS_TEXT_LINE2, CHS_TEXT_LINE3};
-    const int shift = v->rpm >= 0 && v->target && (unsigned)v->rpm >= v->target;
-    const unsigned chars = info->text_chars;
-    char full[48], brief[48];
-    unsigned i, line = 0;
-    int polygons = info->width >= 8 && info->height >= 4 && info->poly_count >= 1 &&
-                   info->poly_points >= 4 && (info->poly_flags & CHS_POLY_FILLED);
-
-    memset(d, 0, sizeof *d);
-    d->bar = CHS_DRAW_NO_BAR;
-    d->urgent = shift ? CHS_URGENT_HIGH : CHS_URGENT_NORMAL;
-    for (i = 0; i < sizeof lines && line < 2; ++i) {
-        if (!(info->text_roles & (1u << lines[i]))) continue;
-        if (line == 0) {
-            /* 100 RPM steps: the cluster and HUD redraw far slower than the iDrive screen. */
-            const int shown = v->rpm < 0 ? -1 : (v->rpm + 50) / 100 * 100;
-            if (shown < 0) snprintf(full, sizeof full, "-- RPM");
-            else if (shift) snprintf(full, sizeof full, "SHIFT %d", shown);
-            else snprintf(full, sizeof full, "%d RPM", shown);
-            if (shift) snprintf(brief, sizeof brief, "SHIFT");
-            else if (shown < 0) snprintf(brief, sizeof brief, "--");
-            else snprintf(brief, sizeof brief, "%d", shown);
-        } else {
-            const char *unit = v->metric ? "km/h" : "mph";
-            if (v->kph < 0) { snprintf(full, sizeof full, "-- %s", unit); snprintf(brief, sizeof brief, "--"); }
-            else {
-                snprintf(full, sizeof full, "%d %s", speed_of(v), unit);
-                snprintf(brief, sizeof brief, "%d", speed_of(v));
-            }
-        }
-        put_text(d, lines[i], chars, full, brief);
-        ++line;
-    }
-    if (polygons && v->rpm > 0 && v->target) {
-        /* RPM bar along the bottom quarter, full and in the effect tone at the target. */
-        const int right = (int)info->width - 1, bottom = (int)info->height - 1;
-        const int top = bottom - ((int)info->height / 4 > 1 ? (int)info->height / 4 : 1);
-        const unsigned rpm = (unsigned)v->rpm > v->target ? v->target : (unsigned)v->rpm;
-        const int x1 = (int)((unsigned)right * rpm / v->target);
-        if (info->poly_count >= 2 && (info->poly_flags & CHS_POLY_OUTLINE))
-            put_rect(d, 0, top, right, bottom, CHS_TONE_CONTEXT, 0);
-        if (x1 > 0) put_rect(d, 0, top, x1, bottom, shift ? CHS_TONE_EFFECT : CHS_TONE_ROUTE, CHS_DRAW_FILLED);
-    }
-    return d->n_text || d->n_poly ? 0 : -1;
-}
 
 int shift_hud_read_prefs(const char *path, unsigned *target, int *metric)
 {
@@ -103,20 +22,49 @@ int shift_hud_read_prefs(const char *path, unsigned *target, int *metric)
     return 0;
 }
 
-/* ---- the session ---------------------------------------------------------------------------- */
-
-static void load_prefs(struct shift_hud *h, uint64_t now)
+int shift_hud_strip_size(const char *family, const struct chs_bitmap_info *bi, unsigned want_w, unsigned want_h,
+                         unsigned *w, unsigned *h)
 {
-    h->prefs_ms = now;
-    if (h->prefs) (void)shift_hud_read_prefs(h->prefs, &h->target, &h->metric);
+    const int digital = !strcmp(family, "mini-digital");
+    *w = *h = 0;
+    if (!bi->supported) return -1;
+    if (want_w && shift_strip_supported(want_w, want_h) &&
+        (digital || (want_w <= bi->nominal.w && want_h <= bi->nominal.h))) {
+        *w = want_w; *h = want_h; return 0;
+    }
+    /* The MINI digital cluster ignores x / y and shows up to about 356 x 144 from a fixed origin. */
+    if (digital) { *w = 356; *h = 96; return 0; }
+    if (bi->nominal.w >= 248 && bi->nominal.h >= 72) { *w = 248; *h = 72; return 0; }
+    return -1;
+}
+
+static int same(const struct shift_strip_state *a, const struct shift_strip_state *b)
+{
+    return a->gear == b->gear && a->rpm == b->rpm && a->shift == b->shift && a->start == b->start &&
+           a->tone == b->tone && a->bar == b->bar && a->top_gear == b->top_gear && a->amber_pct == b->amber_pct &&
+           a->red_pct == b->red_pct && a->hide_gear == b->hide_gear && a->hide_rpm == b->hide_rpm &&
+           a->plain_digits == b->plain_digits;
 }
 
 int shift_hud_start(struct shift_hud *h, const char *prefs, const char *library)
 {
+    const char *slash = prefs ? strrchr(prefs, '/') : 0;
     memset(h, 0, sizeof *h);
     h->rpm = h->kph = -1;
     h->target = 6500u;    /* the plugin's default until the file says otherwise */
     h->prefs = prefs;
+    h->gear_now = '-';
+    shift_hud_prefs_defaults(&h->set);
+    shift_light_config(&h->light_cfg, &h->set, h->target);
+    shift_light_init(&h->light);
+    shift_gear_init(&h->gear);
+    /* Learnt gear ratios live next to the ShiftDeck settings, outside the plugin folder. */
+    if (slash && snprintf(h->gears_path, sizeof h->gears_path, "%.*s/ShiftDeck.gears", (int)(slash - prefs), prefs) <
+                     (int)sizeof h->gears_path)
+    {
+        (void)shift_gear_load(&h->gear, h->gears_path);
+        snprintf(h->hud_path, sizeof h->hud_path, "%.*s/" SHIFT_HUD_PREFS_NAME, (int)(slash - prefs), prefs);
+    } else h->gears_path[0] = 0;
     if (!clusterhud_installed()) return -1;
     if (clusterhud_bind(&h->api, library, kAppDir) != 0) return -1;
     h->chs = h->api.open("shiftdeck", CHS_ABI);
@@ -130,108 +78,203 @@ void shift_hud_sample(struct shift_hud *h, uint64_t now, int rpm, int kph)
     h->sampled_ms = now;
     h->rpm = rpm;
     h->kph = kph;
+    h->gear_now = shift_gear_update(&h->gear, rpm, kph);
+    shift_light_sample(&h->light, now, rpm);
 }
 
-static void turn_off(struct shift_hud *h, unsigned display, const char *why, int code)
+static void turn_off(struct shift_hud *h, const char *why, int code)
 {
-    struct shift_hud_display *d = &h->display[display];
-    if (d->state == SHD_OFF) return;
-    d->state = SHD_OFF;
+    if (h->state == ST_OFF) return;
+    h->state = ST_OFF;
     if (code == CHS_E_TOO_BIG || code == CHS_E_UNSUPPORTED) {
         struct chs_limit limit;
         memset(&limit, 0, sizeof limit);
         h->api.last_limit(h->chs, &limit);
-        fprintf(stderr, "clusterhud: display %u off (%s %d, limit %u %d/%d)\n", display, why, code,
-                limit.what, (int)limit.asked, (int)limit.limit);
-    } else fprintf(stderr, "clusterhud: display %u off (%s %d)\n", display, why, code);
+        fprintf(stderr, "clusterhud: off (%s %d, limit %u %d/%d)\n", why, code, limit.what, (int)limit.asked,
+                (int)limit.limit);
+    } else fprintf(stderr, "clusterhud: off (%s %d)\n", why, code);
 }
 
 static void events(struct shift_hud *h)
 {
     struct chs_event ev;
-    unsigned i, n;
+    unsigned n;
     for (n = 0; n < 16; ++n) {
         int rc = h->api.poll(h->chs, &ev);
         if (rc <= 0) break;
         h->answered = 1;
-        if (ev.type == CHS_EV_REFUSED && ev.display < CHS_DISPLAYS && ev.area == CHS_AREA_SIDE &&
-            (!strcmp(ev.app, "claim") || !strcmp(ev.app, "draw")))
-            turn_off(h, ev.display, ev.app, -(int)ev.detail);
-        else if (ev.type == CHS_EV_CAPS_CHANGED)
-            for (i = 0; i < CHS_DISPLAYS; ++i)
-                if (h->display[i].state == SHD_READY || h->display[i].state == SHD_IDLE)
-                    h->display[i].state = SHD_INFO;
+        if (ev.type == CHS_EV_REFUSED && h->state >= ST_PROBE && ev.display == h->display && ev.area == h->area &&
+            (!strcmp(ev.app, "claim") || !strcmp(ev.app, "bitmap")))
+            turn_off(h, ev.app, -(int)ev.detail);
+        else if (ev.type == CHS_EV_CAPS_CHANGED && (h->state == ST_READY || h->state == ST_PROBE))
+            h->state = ST_PROBE;   /* the box may have been measured: size again */
     }
 }
 
-static void step_display(struct shift_hud *h, unsigned i, uint64_t now)
+/* Where the picture goes. auto: the HUD's SIDE area if it takes pictures, else its MAP; on the MINI digital cluster
+ * (no MOST HUD) the cluster's MAP. hud / cluster: only that display. */
+static int choose(struct shift_hud *h, const struct chs_caps *caps, unsigned target)
 {
-    struct shift_hud_display *d = &h->display[i];
-    struct shift_hud_view view;
-    int rc, fresh, shift;
-    uint64_t refresh;
+    const struct chs_display_caps *hud = &caps->display[CHS_DISPLAY_HUD], *ic = &caps->display[CHS_DISPLAY_CLUSTER];
+    if (target != SHIFT_HUD_TARGET_CLUSTER) {
+        if (hud->installed && (hud->area[CHS_AREA_SIDE].installed & CHS_KIND_BITMAP)) {
+            h->display = CHS_DISPLAY_HUD; h->area = CHS_AREA_SIDE; return 0;
+        }
+        if (hud->installed && (hud->area[CHS_AREA_MAP].installed & CHS_KIND_BITMAP)) {
+            h->display = CHS_DISPLAY_HUD; h->area = CHS_AREA_MAP; return 0;
+        }
+    }
+    if (target == SHIFT_HUD_TARGET_HUD) return -1;
+    if ((target == SHIFT_HUD_TARGET_CLUSTER || !strcmp(caps->family, "mini-digital")) && ic->installed &&
+        (ic->area[CHS_AREA_MAP].installed & CHS_KIND_BITMAP)) {
+        h->display = CHS_DISPLAY_CLUSTER; h->area = CHS_AREA_MAP; return 0;
+    }
+    return -1;
+}
 
-    if (d->state == SHD_CLAIM) {
-        rc = h->api.claim(h->chs, (uint8_t)i, CHS_AREA_SIDE, CHS_KIND_DRAWING, 0);
-        /* Before the service's first answer a claim is accepted; only an answer counts as one. */
-        if (rc == CHS_E_PENDING || rc == CHS_E_NOSVC) return;
-        if (rc != CHS_OK) { turn_off(h, i, "claim", rc); return; }
-        d->state = SHD_INFO;
-    }
-    if (d->state == SHD_INFO) {
-        rc = h->api.area_info(h->chs, (uint8_t)i, CHS_AREA_SIDE, &d->info);
-        if (rc == CHS_E_PENDING || rc == CHS_E_NOSVC) return;
-        h->answered = 1;
-        if (rc != CHS_OK) { turn_off(h, i, "area", rc); return; }
-        /* Not drawable now (coding, a setting): keep the claim and look again when the caps change. */
-        d->state = d->info.installed & d->info.allowed & CHS_KIND_DRAWING ? SHD_READY : SHD_IDLE;
-        d->sent_ms = 0;
-    }
-    if (d->state != SHD_READY) return;
+/* Takes the picture down (pixels NULL). */
+static void take_down(struct shift_hud *h)
+{
+    struct chs_bitmap b;
+    int rc;
+    if (!h->shown) return;
+    memset(&b, 0, sizeof b);
+    b.x = h->x; b.y = h->y; b.w = (uint16_t)h->w; b.h = (uint16_t)h->h;
+    b.format = CHS_PIX_ARGB8888;
+    rc = h->api.bitmap(h->chs, (uint8_t)h->display, (uint8_t)h->area, &b);
+    if (rc == CHS_OK || rc == CHS_E_PENDING) { h->shown = 0; h->have_sent = 0; }
+}
+
+static void picture(struct shift_hud *h, uint64_t now)
+{
+    struct shift_strip_state want;
+    struct chs_bitmap b;
+    int rc, fresh;
+    unsigned cfg_top = 0;
 
     fresh = h->sampled_ms && now >= h->sampled_ms && now - h->sampled_ms < SHIFT_HUD_STALE_MS;
-    if (!fresh) {
-        /* A frozen reading shows nothing rather than a wrong number. */
-        if (d->drawn) {
-            rc = h->api.draw(h->chs, (uint8_t)i, CHS_AREA_SIDE, 0);
-            if (rc == CHS_OK || rc == CHS_E_PENDING) d->drawn = 0;
-        }
+    memset(&b, 0, sizeof b);
+    b.x = h->x; b.y = h->y; b.w = (uint16_t)h->w; b.h = (uint16_t)h->h;
+    b.format = CHS_PIX_ARGB8888;
+    if (!fresh || !h->set.hud) {
+        /* A frozen reading shows nothing rather than a wrong number; HUD output switched off shows nothing. */
+        take_down(h);
         return;
     }
-    view.rpm = h->rpm;
-    view.kph = h->kph;
-    view.target = h->target;
-    view.metric = h->metric;
-    if (shift_hud_compose(&view, &d->info, &h->next) != 0) { turn_off(h, i, "nothing to show", 0); return; }
-    shift = h->next.urgent == CHS_URGENT_HIGH;
-    if (d->drawn && !memcmp(&h->next, &d->last, sizeof h->next)) return;
-    refresh = d->info.refresh_ms > SHIFT_HUD_MIN_REFRESH_MS ? d->info.refresh_ms : SHIFT_HUD_MIN_REFRESH_MS;
-    /* Reaching or leaving the target goes out at once; other changes at the rate the unit can draw. */
-    if (d->drawn && shift == d->shift && now - d->sent_ms < refresh) return;
-    rc = h->api.draw(h->chs, (uint8_t)i, CHS_AREA_SIDE, &h->next);
+    if (h->set.max_fps && h->have_sent && now - h->sent_ms < 1000u / h->set.max_fps) return;
+    memset(&want, 0, sizeof want);
+    want.gear = h->gear_now;
+    /* 100 RPM steps: the picture changes only when the figure or the bar must. */
+    want.rpm = h->rpm < 0 ? -1 : h->rpm / 100 * 100;
+    if (!h->light_cfg.top_gear && h->gear.n >= 6) {
+        /* the highest learnt gear is the top gear once six are known (no car here has fewer) */
+        unsigned i, confirmed = 0;
+        for (i = 0; i < h->gear.n; ++i) confirmed += h->gear.hits[i] >= SHIFT_GEAR_CONFIRM;
+        cfg_top = confirmed >= 6 ? confirmed : 0;
+    }
+    {
+        struct shift_light_cfg cfg = h->light_cfg;
+        if (!cfg.top_gear) cfg.top_gear = cfg_top;
+        /* the reading is this old now and the picture takes about SHIFT_HUD_DELIVERY_MS more to show */
+        shift_light_decide(&h->light, &cfg, want.gear, (unsigned)(now - h->sampled_ms) + SHIFT_HUD_DELIVERY_MS, now,
+                           &want);
+    }
+    want.hide_gear = !h->set.show_gear;
+    want.hide_rpm = !h->set.show_rpm;
+    want.plain_digits = !h->set.tone_digits;
+    if (h->have_sent && same(&want, &h->sent)) return;   /* never the same picture twice */
+    if (!h->have_drawn || !same(&want, &h->drawn)) {
+        if (shift_strip_render(h->pixels, h->w, h->h, &want) != 0) { turn_off(h, "render", 0); return; }
+        h->drawn = want;
+        h->have_drawn = 1;
+    }
+    b.pixels = h->pixels;
+    rc = h->api.bitmap(h->chs, (uint8_t)h->display, (uint8_t)h->area, &b);
     if (rc == CHS_OK || rc == CHS_E_PENDING) {
-        memcpy(&d->last, &h->next, sizeof d->last);
-        d->drawn = 1;
-        d->shift = shift;
-        d->sent_ms = now;
-    } else if (rc == CHS_E_NO_CLAIM) d->state = SHD_CLAIM;
-    else if (rc != CHS_E_BUSY && rc != CHS_E_NOSVC) turn_off(h, i, "draw", rc);
+        /* Taken: the next state goes out as soon as the service has read this one (CHS_E_BUSY until then). */
+        h->sent = want;
+        h->sent_ms = now;
+        h->have_sent = 1;
+        h->shown = 1;
+        ++h->pictures;
+    } else if (rc == CHS_E_NO_CLAIM) h->state = ST_CLAIM;
+    else if (rc != CHS_E_BUSY && rc != CHS_E_NOSVC) turn_off(h, "bitmap", rc);
 }
 
 int shift_hud_step(struct shift_hud *h, uint64_t now)
 {
-    unsigned i, live = 0;
+    int rc;
     if (!h->chs) return -1;
-    if (!h->started_ms) h->started_ms = now ? now : 1;
-    if (!h->prefs_ms || now - h->prefs_ms >= SHIFT_HUD_PREFS_MS) load_prefs(h, now);
-    events(h);
-    for (i = 0; i < CHS_DISPLAYS; ++i) {
-        step_display(h, i, now);
-        if (h->display[i].state != SHD_OFF) ++live;
+    if (!h->started_ms) h->started_ms = h->gears_saved_ms = now ? now : 1;
+    if (h->prefs && (!h->prefs_ms || now - h->prefs_ms >= SHIFT_HUD_PREFS_MS)) {
+        h->prefs_ms = now;
+        (void)shift_hud_read_prefs(h->prefs, &h->target, &h->metric);
+        if (h->hud_path[0]) (void)shift_hud_prefs_read(&h->set, h->hud_path);
+        shift_light_config(&h->light_cfg, &h->set, h->target);
+        if (h->state == ST_READY || h->state == ST_PROBE) {
+            if (h->set.target != h->on_target) {
+                /* another display: the picture down, the area given back, chosen again */
+                take_down(h);
+                h->api.release(h->chs, (uint8_t)h->display, (uint8_t)h->area);
+                h->state = ST_CAPS;
+            } else if (h->set.size_w != h->on_w || h->set.size_h != h->on_h || h->set.x_offset != h->on_x_offset) {
+                take_down(h);
+                h->state = ST_PROBE;   /* sized and placed again */
+            }
+        }
     }
-    if (!live || (!h->answered && now - h->started_ms >= SHIFT_HUD_GIVE_UP_MS)) {
-        fprintf(stderr, "clusterhud: %s, ShiftDeck stays on the iDrive screen\n",
-                live ? "no answer from the service" : "no display takes the drawing");
+    /* learnt ratios are written to the flash once a minute at most, and at the end */
+    if (h->gear.changed && h->gears_path[0] && now - h->gears_saved_ms >= SHIFT_HUD_GEARS_SAVE_MS) {
+        h->gears_saved_ms = now;
+        (void)shift_gear_save(&h->gear, h->gears_path);
+    }
+    events(h);
+    if (h->state == ST_CAPS) {
+        static struct chs_caps caps;
+        rc = h->api.caps(h->chs, &caps);
+        if (rc == CHS_OK) {
+            h->answered = 1;
+            h->on_target = h->set.target;
+            if (choose(h, &caps, h->set.target) != 0) { turn_off(h, "no display takes the picture", 0); }
+            else {
+                h->state = ST_CLAIM;
+                snprintf(h->family, sizeof h->family, "%s", caps.family);
+            }
+        }
+    }
+    if (h->state == ST_CLAIM) {
+        rc = h->api.claim(h->chs, (uint8_t)h->display, (uint8_t)h->area, CHS_KIND_BITMAP, 0);
+        if (rc == CHS_OK) h->state = ST_PROBE;
+        else if (rc != CHS_E_PENDING && rc != CHS_E_NOSVC) turn_off(h, "claim", rc);
+    }
+    if (h->state == ST_PROBE) {
+        struct chs_bitmap_info bi;
+        rc = h->api.bitmap_probe(h->chs, (uint8_t)h->display, (uint8_t)h->area, &bi);
+        if (rc == CHS_OK) {
+            unsigned w, hh;
+            h->on_w = h->set.size_w; h->on_h = h->set.size_h; h->on_x_offset = h->set.x_offset;
+            if (shift_hud_strip_size(h->family, &bi, h->set.size_w, h->set.size_h, &w, &hh) != 0 || w > SHIFT_HUD_MAX_W ||
+                hh > SHIFT_HUD_MAX_H) {
+                turn_off(h, "no room for the picture", 0);
+            } else {
+                int x = bi.nominal.x + ((int)bi.nominal.w - (int)w) / 2 + h->set.x_offset,
+                    y = bi.nominal.y + ((int)bi.nominal.h - (int)hh) / 2;
+                if (x < bi.x_min) x = bi.x_min;
+                if (x > bi.x_max) x = bi.x_max;
+                if (y < bi.y_min) y = bi.y_min;
+                if (y > bi.y_max) y = bi.y_max;
+                if (w != h->w || hh != h->h || x != h->x || y != h->y) h->have_sent = h->have_drawn = 0;
+                h->w = w; h->h = hh; h->x = (int16_t)x; h->y = (int16_t)y;
+                h->state = ST_READY;
+                fprintf(stderr, "clusterhud: %s, picture %ux%u at %d,%d on display %u area %u\n", h->family, w, hh, x, y,
+                        h->display, h->area);
+            }
+        } else if (rc != CHS_E_PENDING && rc != CHS_E_NOSVC) turn_off(h, "probe", rc);
+    }
+    if (h->state == ST_READY) picture(h, now);
+    if (h->state == ST_OFF || (!h->answered && now - h->started_ms >= SHIFT_HUD_GIVE_UP_MS)) {
+        if (h->state != ST_OFF) fprintf(stderr, "clusterhud: no answer from the service\n");
+        fprintf(stderr, "clusterhud: ShiftDeck stays on the iDrive screen\n");
         shift_hud_stop(h);
         return -1;
     }
@@ -240,10 +283,10 @@ int shift_hud_step(struct shift_hud *h, uint64_t now)
 
 void shift_hud_stop(struct shift_hud *h)
 {
-    unsigned i;
+    if (h->gears_path[0] && h->gear.changed) (void)shift_gear_save(&h->gear, h->gears_path);
     if (!h->chs) return;
-    for (i = 0; i < CHS_DISPLAYS; ++i)
-        if (h->display[i].drawn) (void)h->api.draw(h->chs, (uint8_t)i, CHS_AREA_SIDE, 0);
-    h->api.close(h->chs);   /* releases both claims */
+    take_down(h);
+    fprintf(stderr, "clusterhud: %u pictures\n", h->pictures);
+    h->api.close(h->chs);
     h->chs = 0;
 }

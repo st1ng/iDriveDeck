@@ -33,10 +33,24 @@
       <hmiAction id="48" target="102" />
       <raAction id="46" />
       <raAction id="47" />
+      <hmiAction id="49" target="103" />
+      <raAction id="430" />
+      <raAction id="431" />
+      <raAction id="432" />
+      <raAction id="433" />
+      <raAction id="434" />
+      <raAction id="435" />
+      <raAction id="436" />
+      <raAction id="437" />
+      <raAction id="438" />
+      <raAction id="439" />
+      <raAction id="440" />
+      <raAction id="441" />
     </actions>
     <models>
       <raDataModel id="53" modelType="Richtext" />
       <raDataModel id="58" modelType="Richtext" />
+      <raDataModel id="59" modelType="Richtext" />
       <imageIdModel id="54" imageId="56400" />
       <imageIdModel id="55" imageId="55866" />
       <imageIdModel id="56" imageId="57005" />
@@ -59,6 +73,7 @@
         <optionComponents>
           <button id="30" action="40" text="Shift light setting" />
           <button id="31" action="48" text="Speed" />
+          <button id="32" action="49" text="Head-up display" />
         </optionComponents>
         <components>
           <image id="200" model="54">
@@ -254,6 +269,23 @@
           <label id="310" model="58" />
           <button id="311" action="46" text="MPH" />
           <button id="312" action="47" text="km/h" />
+        </components>
+      </hmiState>
+      <hmiState id="103" parentId="100" text="Head-up display">
+        <components>
+          <label id="339" model="59" />
+          <button id="340" action="430" text="HUD output on / off" />
+          <button id="341" action="431" text="Display: automatic / HUD / cluster" />
+          <button id="342" action="432" text="Gear on / off" />
+          <button id="343" action="433" text="RPM figure on / off" />
+          <button id="344" action="434" text="Digits in zone colour on / off" />
+          <button id="345" action="435" text="Early red (anticipation) on / off" />
+          <button id="346" action="436" text="Blink at limiter on / off" />
+          <button id="347" action="437" text="Picture size: next" />
+          <button id="348" action="438" text="Move picture left" />
+          <button id="349" action="439" text="Move picture right" />
+          <button id="350" action="440" text="Picture rate: next" />
+          <button id="351" action="441" text="Reset HUD settings" />
         </components>
       </hmiState>
     </hmiStates>

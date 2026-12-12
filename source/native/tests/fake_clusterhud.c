@@ -1,8 +1,10 @@
-/* A stand-in libclusterhud.so for the worker tests: answers like a service on a MOST car whose SIDE area
- * has two text lines, and writes every call to $FAKE_CHS_LOG.
- *   FAKE_CHS_MODE=nosvc   the service never answers (area questions stay CHS_E_NOSVC)
- *   FAKE_CHS_MODE=hud     only the HUD takes the claim; the cluster answers CHS_E_UNSUPPORTED
- *   FAKE_CHS_SIZE=WxH     the SIDE area also takes polygons in a W x H box (default 0x0: text lines only) */
+/* A stand-in libclusterhud.so for the worker tests: answers like a service on a car with a picture surface, and
+ * writes every call to $FAKE_CHS_LOG.
+ *   FAKE_CHS_FAMILY=name   the car (default mini-f5x-hud: HUD SIDE takes pictures, box 250 x 116;
+ *                          mini-digital: only the cluster's MAP takes pictures, 356 x 144; g30-high: no picture surface)
+ *   FAKE_CHS_MODE=nosvc    the service never answers
+ *   FAKE_CHS_MODE=busy     every other picture is refused with CHS_E_BUSY (the previous one still going out)
+ *   FAKE_CHS_DUMP=dir      each picture taken is written there as raw RGB, <n>.rgb */
 #define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
 #include <stdio.h>
@@ -10,7 +12,7 @@
 #include <string.h>
 #include "clusterhud/clusterhud.h"
 
-struct chs { int asked; };
+struct chs { int asked, probes, pictures, calls; };
 static struct chs session;
 
 static void say(const char *format, ...)
@@ -31,6 +33,12 @@ static int mode(const char *name)
     return m && !strcmp(m, name);
 }
 
+static const char *family(void)
+{
+    const char *f = getenv("FAKE_CHS_FAMILY");
+    return f && *f ? f : "mini-f5x-hud";
+}
+
 chs_t *chs_open(const char *app_id, uint32_t abi)
 {
     say("open %s %u\n", app_id, (unsigned)abi);
@@ -41,50 +49,75 @@ void chs_close(chs_t *c) { (void)c; say("close\n"); }
 
 int chs_poll(chs_t *c, struct chs_event *ev) { (void)c; (void)ev; return mode("nosvc") ? CHS_E_NOSVC : 0; }
 
-int chs_claim(chs_t *c, uint8_t display, uint8_t area, uint8_t kinds, uint32_t flags)
+int chs_caps(chs_t *c, struct chs_caps *out)
 {
-    (void)c; (void)flags;
-    say("claim %d %d %d\n", display, area, kinds);
-    return mode("hud") && display == CHS_DISPLAY_CLUSTER ? CHS_E_UNSUPPORTED : CHS_OK;
-}
-
-int chs_area_info(chs_t *c, uint8_t display, uint8_t area, struct chs_area_info *out)
-{
-    unsigned w = 0, h = 0;
-    const char *size = getenv("FAKE_CHS_SIZE");
-    (void)display;
     if (mode("nosvc")) return CHS_E_NOSVC;
     if (!c->asked++) return CHS_E_PENDING;   /* the first question waits for the service, as the library's does */
-    if (area != CHS_AREA_SIDE) return CHS_E_UNSUPPORTED;
-    if (size && sscanf(size, "%ux%u", &w, &h) != 2) w = h = 0;
     memset(out, 0, sizeof *out);
-    out->installed = out->allowed = out->available = CHS_KIND_DRAWING;
-    out->source = CHS_SRC_PROFILE;
-    out->width = (uint16_t)w;
-    out->height = (uint16_t)h;
-    out->text_slots = 2;
-    out->text_chars = 32;
-    out->text_roles = (1u << CHS_TEXT_LINE1) | (1u << CHS_TEXT_LINE2);
-    out->refresh_ms = 100;
-    if (w && h) {
-        out->poly_flags = CHS_POLY_FILLED | CHS_POLY_OUTLINE;
-        out->poly_points = 40;
-        out->poly_count = 16;
+    out->size = sizeof *out;
+    snprintf(out->family, sizeof out->family, "%s", family());
+    if (!strcmp(family(), "mini-digital")) {
+        out->display[CHS_DISPLAY_CLUSTER].installed = 1;
+        out->display[CHS_DISPLAY_CLUSTER].area[CHS_AREA_MAP].installed = CHS_KIND_BITMAP | CHS_KIND_VIDEO;
+    } else if (!strcmp(family(), "mini-f5x-hud")) {
+        out->display[CHS_DISPLAY_HUD].installed = 1;
+        out->display[CHS_DISPLAY_HUD].area[CHS_AREA_SIDE].installed = CHS_KIND_DRAWING | CHS_KIND_BITMAP;
+        out->display[CHS_DISPLAY_HUD].area[CHS_AREA_MAP].installed = CHS_KIND_BITMAP | CHS_KIND_VIDEO;
+    } else {
+        out->display[CHS_DISPLAY_HUD].installed = 1;
+        out->display[CHS_DISPLAY_HUD].area[CHS_AREA_GUIDANCE].installed = CHS_KIND_GUIDANCE;
     }
     return CHS_OK;
 }
 
-int chs_draw(chs_t *c, uint8_t display, uint8_t area, const struct chs_drawing *d)
+int chs_claim(chs_t *c, uint8_t display, uint8_t area, uint8_t kinds, uint32_t flags)
 {
-    char text[256] = "";
-    unsigned i;
-    (void)c;
-    if (!d) { say("draw %d %d remove\n", display, area); return CHS_OK; }
-    for (i = 0; i < d->n_text; ++i) {
-        size_t n = strlen(text);
-        snprintf(text + n, sizeof text - n, "%s[%u:%s]", i ? " " : "", d->text[i].role, d->text[i].text);
+    (void)c; (void)flags;
+    say("claim %d %d %d\n", display, area, kinds);
+    return CHS_OK;
+}
+
+int chs_bitmap_probe(chs_t *c, uint8_t display, uint8_t area, struct chs_bitmap_info *out)
+{
+    (void)display; (void)area;
+    if (!c->probes++) return CHS_E_PENDING;
+    memset(out, 0, sizeof *out);
+    out->supported = 1;
+    out->source = CHS_SRC_PROFILE;
+    out->native_format = CHS_PIX_ARGB1555;
+    if (!strcmp(family(), "mini-digital")) { out->nominal.w = 356; out->nominal.h = 144; }
+    else { out->nominal.w = 250; out->nominal.h = 116; out->x_min = -158; out->x_max = 2; out->y_max = 44; }
+    return CHS_OK;
+}
+
+int chs_bitmap(chs_t *c, uint8_t display, uint8_t area, const struct chs_bitmap *b)
+{
+    uint32_t sum = 0;
+    unsigned i, n;
+    if (!b->pixels) { say("bitmap %d %d remove\n", display, area); return CHS_OK; }
+    if (mode("busy") && (c->calls++ & 1)) { say("bitmap busy\n"); return CHS_E_BUSY; }
+    n = (unsigned)b->w * b->h;
+    for (i = 0; i < n; ++i) sum = sum * 31u + ((const uint32_t *)b->pixels)[i];
+    say("bitmap %d %d %dx%d at %d,%d sum %08x\n", display, area, b->w, b->h, b->x, b->y, (unsigned)sum);
+    if (getenv("FAKE_CHS_DUMP")) {
+        char path[512];
+        FILE *f;
+        snprintf(path, sizeof path, "%s/%d.rgb", getenv("FAKE_CHS_DUMP"), c->pictures);
+        f = fopen(path, "wb");
+        for (i = 0; f && i < n; ++i) {
+            uint32_t v = ((const uint32_t *)b->pixels)[i];
+            fputc((int)(v >> 16 & 255), f); fputc((int)(v >> 8 & 255), f); fputc((int)(v & 255), f);
+        }
+        if (f) fclose(f);
     }
-    say("draw %d %d urgent=%d polys=%d %s\n", display, area, d->urgent, d->n_poly, text);
+    ++c->pictures;
+    return CHS_OK;
+}
+
+int chs_release(chs_t *c, uint8_t display, uint8_t area)
+{
+    (void)c;
+    say("release %d %d\n", display, area);
     return CHS_OK;
 }
 

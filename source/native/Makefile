@@ -10,7 +10,9 @@ MOST_HEADERS = src/common/most/most_link.h src/common/most/dsi_client.h src/comm
 FAKE_DSI = tests/fake_dsi.c tests/fake_dme.c tests/fake_dsi.h tests/fake_dme.h
 WORKER_COMMON = $(CORE_LINK) $(MOST) tests/fake_most_env.c $(FAKE_DSI) $(HEADERS) $(MOST_HEADERS)
 # ShiftDeck's clusterhud client: the library is opened at run time (dlopen is in libc on QNX, macOS and glibc 2.34+).
-SHIFT_HUD = src/workers/shift_hud.c src/common/clusterhud_bind.c src/workers/shift_hud.h src/common/clusterhud_bind.h src/common/clusterhud/clusterhud.h
+SHIFT_HUD = src/workers/shift_hud.c src/workers/shift_strip.c src/workers/shift_gear.c src/workers/shift_light.c src/common/clusterhud_bind.c \
+	src/workers/shift_hud.h src/workers/shift_strip.h src/workers/shift_gear.h src/workers/shift_light.h src/workers/shift_glyphs.h \
+	src/common/clusterhud_bind.h src/common/clusterhud/clusterhud.h src/common/shift_hud_prefs.h
 DL ?=
 HOST_LINK = $(CC) $(CFLAGS) -pthread -DMOST_HOST -Isrc/common -Isrc/ipc -Isrc/workers -Itests
 .PHONY: assets launch-assets test test-launch-records
@@ -37,7 +39,10 @@ build/shift-deck: src/workers/shift_deck_worker.c $(SHIFT_HUD) $(WORKER_COMMON) 
 	$(HOST_LINK) $(filter %.c,$^) -lm $(DL) -o $@
 
 build/test-shift-hud: tests/test_shift_hud.c $(SHIFT_HUD) | build
-	$(CC) $(CFLAGS) -Isrc/common -Isrc/workers $(filter %.c,$^) $(DL) -o $@
+	$(CC) $(CFLAGS) -Isrc/common -Isrc/workers $(filter %.c,$^) -lm $(DL) -o $@
+
+build/shift-strip-dump: tests/shift_strip_dump.c src/workers/shift_strip.c src/workers/shift_strip.h src/workers/shift_glyphs.h | build
+	$(CC) $(CFLAGS) -Isrc/workers $(filter %.c,$^) -lm -o $@
 
 # A stand-in libclusterhud.so that logs every call, for the worker tests without a clusterhud checkout.
 build/libfake-clusterhud.so: tests/fake_clusterhud.c src/common/clusterhud/clusterhud.h | build
@@ -113,7 +118,7 @@ build/test-boost-preferences: tests/test_boost_preferences.cpp build/boost-test-
 launch-assets:
 	$(PYTHON) ../tools/launch_art.py
 
-test: build/xdrive-control build/boost-deck build/shift-deck build/test-shift-hud build/libfake-clusterhud.so build/mhd-maps build/engine-codes build/test-core build/test-core-locale build/test-most build/test-diag-link build/bootmod3 build/exhaust-flap build/beamer build/road-jet build/test-launch-timer test-launch-records build/test-boost-preferences build/test-warm-progress build/warmdeck-collector build/mgflasher build/hybriddeck-collector
+test: build/xdrive-control build/boost-deck build/shift-deck build/test-shift-hud build/shift-strip-dump build/libfake-clusterhud.so build/mhd-maps build/engine-codes build/test-core build/test-core-locale build/test-most build/test-diag-link build/bootmod3 build/exhaust-flap build/beamer build/road-jet build/test-launch-timer test-launch-records build/test-boost-preferences build/test-warm-progress build/warmdeck-collector build/mgflasher build/hybriddeck-collector
 	./build/test-warm-progress
 	./build/test-boost-preferences
 	./build/test-launch-timer
@@ -127,4 +132,5 @@ test: build/xdrive-control build/boost-deck build/shift-deck build/test-shift-hu
 	$(PYTHON) -B tests/test_warm_freshness.py
 	$(PYTHON) -B tests/test_oneshot_most.py
 	$(PYTHON) -B tests/test_transport.py
+	$(PYTHON) -B tests/test_shift_strip.py
 	$(PYTHON) -B tests/test_shift_clusterhud.py

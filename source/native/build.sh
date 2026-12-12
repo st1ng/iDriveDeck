@@ -31,7 +31,8 @@ worker src/workers/boost_deck_worker.c src/workers/boost_tone.c out/core.o -o ou
 worker src/workers/mhd_maps_worker.c src/common/gauge_core.c -o out/mhd-maps-qnx
 worker src/workers/exhaust_flap_worker.c out/core.o -o out/exhaust-flap-worker-qnx
 # ShiftDeck opens libclusterhud.so at run time, only when the clusterhud service is installed.
-worker src/workers/shift_deck_worker.c src/workers/shift_hud.c src/common/clusterhud_bind.c out/core.o -o out/shift-deck-qnx
+worker src/workers/shift_deck_worker.c src/workers/shift_hud.c src/workers/shift_strip.c src/workers/shift_gear.c src/workers/shift_light.c \
+    src/common/clusterhud_bind.c out/core.o -o out/shift-deck-qnx
 worker src/workers/engine_codes_worker.c out/core.o -o out/engine-codes-qnx
 worker src/workers/bootmod3_suite_worker.c out/core.o -o out/bootmod3-qnx
 worker src/workers/mg_flasher_worker.c out/core.o -o out/mgflasher-qnx

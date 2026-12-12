@@ -4,6 +4,7 @@
 #include "drive_frame.h"
 #include "gauge_core.h"
 #include "gauge_preferences.h"
+#include "shift_hud_prefs.h"
 #include "shift_assets.h"
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -15,6 +16,11 @@ const unsigned kShiftPoll=0x53484654u;
 const char kShiftWorker[]="/var/opt/hmi/data/ID5/Plugins/ShiftDeck/shift-deck-qnx";
 const char kPreferences[]="/var/opt/hmi/data/ID5/ShiftDeck.v2.prefs";
 const char kLegacyPreferences[]="/var/opt/hmi/data/ID5/ShiftDeck.prefs";
+// The HUD settings (src/common/shift_hud_prefs.h); the worker reads them every second.
+const char kHudPreferences[]="/var/opt/hmi/data/ID5/" SHIFT_HUD_PREFS_NAME;
+enum { kHudOutput, kHudDisplay, kHudGear, kHudRpm, kHudTone, kHudAnticipation, kHudBlink, kHudSize,
+       kHudLeft, kHudRight, kHudRate, kHudDefaults };
+const unsigned kHudRates[]={0,5,10,20};
 const unsigned kEaseMs=50;
 }
 
@@ -138,6 +144,60 @@ class ShiftDeck : public bmw::PluginApp {
         draw(bd_mono_ms());
         return true;
     }
+    // One button of the HUD menu: read the file (numbers edited by hand stay), change one setting, write it back.
+    template <unsigned Which> bool hudSetting(const bmw::Parcel&) {
+        shift_hud_prefs p;
+        shift_hud_prefs_read(&p,kHudPreferences);
+        switch (Which) {
+        case kHudOutput: p.hud=!p.hud; break;
+        case kHudDisplay: p.target=(p.target+1)%3; break;
+        case kHudGear: p.show_gear=!p.show_gear; break;
+        case kHudRpm: p.show_rpm=!p.show_rpm; break;
+        case kHudTone: p.tone_digits=!p.tone_digits; break;
+        case kHudAnticipation: p.anticipation=!p.anticipation; break;
+        case kHudBlink: p.limiter_blink=!p.limiter_blink; break;
+        case kHudSize: {
+            const unsigned count=sizeof kShiftHudSizes/sizeof kShiftHudSizes[0];
+            unsigned next=0;   // automatic, then each size in turn
+            for (unsigned i=0;i<count;++i)
+                if (p.size_w==kShiftHudSizes[i][0] && p.size_h==kShiftHudSizes[i][1]) next=i+2;
+            if (!p.size_w) next=1;
+            if (next==0 || next>count) p.size_w=p.size_h=0;
+            else { p.size_w=kShiftHudSizes[next-1][0]; p.size_h=kShiftHudSizes[next-1][1]; }
+            break;
+        }
+        case kHudLeft: if (p.x_offset>-200) p.x_offset-=10; break;
+        case kHudRight: if (p.x_offset<200) p.x_offset+=10; break;
+        case kHudRate: {
+            unsigned next=0;
+            for (unsigned i=0;i+1<sizeof kHudRates/sizeof kHudRates[0];++i) if (p.max_fps==kHudRates[i]) next=kHudRates[i+1];
+            p.max_fps=next;
+            break;
+        }
+        case kHudDefaults: shift_hud_prefs_defaults(&p); break;
+        }
+        char text[1024];
+        int length=shift_hud_prefs_format(&p,text,sizeof text);
+        if (length>0) savePersistentBytes(kHudPreferences,reinterpret_cast<const unsigned char*>(text),length);
+        showHud();
+        return true;
+    }
+    void showHud() {
+        static const char* const displays[]={"automatic","head-up display","instrument cluster"};
+        shift_hud_prefs p;
+        shift_hud_prefs_read(&p,kHudPreferences);
+        char size[16], rate[40], text[512];
+        if (p.size_w) snprintf(size,sizeof size,"%ux%u",p.size_w,p.size_h); else strcpy(size,"automatic");
+        if (p.max_fps) snprintf(rate,sizeof rate,"%u per second",p.max_fps); else strcpy(rate,"as fast as the HUD takes them");
+        snprintf(text,sizeof text,
+                 "HUD output: %s. Display: %s. Gear: %s. RPM figure: %s. Digits in zone colour: %s. "
+                 "Early red: %s. Blink at limiter: %s. Size: %s. Offset: %d px (not on the MINI digital cluster). "
+                 "Pictures: %s. More settings in " SHIFT_HUD_PREFS_NAME ".",
+                 p.hud ? "on" : "off",displays[p.target<3 ? p.target : 0],p.show_gear ? "on" : "off",
+                 p.show_rpm ? "on" : "off",p.tone_digits ? "on" : "off",p.anticipation ? "on" : "off",
+                 p.limiter_blink ? "on" : "off",size,p.x_offset,rate);
+        label(59u,text);
+    }
     void showTarget() {
         char text[48];
         snprintf(text,sizeof text,"Shift light at %u RPM",kShiftTargets[target_]);
@@ -201,6 +261,17 @@ public:
             if (loadGaugePreferences(kLegacyPreferences, sizeof converted / sizeof converted[0], legacy, metric_))
                 target_=converted[legacy];
         }
+#define HUD(i) &Action::execImpl<ShiftDeck,&ShiftDeck::hudSetting<i> >
+        const Handler hud[]={
+            HUD(kHudOutput),HUD(kHudDisplay),HUD(kHudGear),HUD(kHudRpm),HUD(kHudTone),HUD(kHudAnticipation),
+            HUD(kHudBlink),HUD(kHudSize),HUD(kHudLeft),HUD(kHudRight),HUD(kHudRate),HUD(kHudDefaults)
+        };
+#undef HUD
+        for (unsigned i=0;i<sizeof hud/sizeof hud[0];++i) {
+            action.m_exec=hud[i];
+            addHandler(430u+i,action);
+        }
+        showHud();
         action.m_exec=&Action::execImpl<ShiftDeck,&ShiftDeck::setUnits<false> >;
         addHandler(46u,action);
         action.m_exec=&Action::execImpl<ShiftDeck,&ShiftDeck::setUnits<true> >;

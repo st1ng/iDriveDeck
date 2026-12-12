@@ -30,7 +30,8 @@ static void *open_in(const char *dir)
 }
 
 static const char *const names[] = {
-    "chs_open", "chs_close", "chs_poll", "chs_claim", "chs_area_info", "chs_draw", "chs_last_limit"
+    "chs_open", "chs_close", "chs_poll", "chs_claim", "chs_last_limit",
+    "chs_caps", "chs_bitmap_probe", "chs_bitmap", "chs_release"
 };
 
 int clusterhud_bind(struct clusterhud_api *api, const char *path, const char *app_dir)

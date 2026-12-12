@@ -13,9 +13,11 @@ struct clusterhud_api {
     void (*close)(chs_t *);
     int (*poll)(chs_t *, struct chs_event *);
     int (*claim)(chs_t *, uint8_t display, uint8_t area, uint8_t kinds, uint32_t flags);
-    int (*area_info)(chs_t *, uint8_t display, uint8_t area, struct chs_area_info *);
-    int (*draw)(chs_t *, uint8_t display, uint8_t area, const struct chs_drawing *);
     int (*last_limit)(chs_t *, struct chs_limit *);
+    int (*caps)(chs_t *, struct chs_caps *);
+    int (*bitmap_probe)(chs_t *, uint8_t display, uint8_t area, struct chs_bitmap_info *);
+    int (*bitmap)(chs_t *, uint8_t display, uint8_t area, const struct chs_bitmap *);
+    int (*release)(chs_t *, uint8_t display, uint8_t area);
 };
 
 /* Where the service keeps its files when CLUSTERHUD_HOME is not set (clusterhud docs/INTEGRATION.md). */
