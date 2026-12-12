@@ -3,8 +3,9 @@
 
 The worker has no font engine, so the gear letters and the RPM digits are rasterised here, at build time, for each strip
 height (72 for 248 x 72, 96 for 356 x 96), with exactly the placement and quantisation of the approved reference design:
-coverage in 4 levels (0, 1/3, 2/3, 1) as round(v * 3 / 255), blended over black with Pillow's paste. The C renderer
-(native/src/workers/shift_strip.c) only copies these coverage maps and the blend table.
+coverage in 4 levels (0, 1/3, 2/3, 1) as round(v * 3 / 255), blended over black with Pillow's paste. The RPM figure comes in two forms: thousands with one decimal ("6.3", the default)
+and the full number ("6300"). The C renderer (native/src/workers/shift_strip.c) only copies these coverage maps and
+the blend table.
 
     python3 tools/shift_hud_glyphs.py --font /path/to/BarlowCondensed-Bold.ttf
 
@@ -56,30 +57,25 @@ def blend_table():
     return rows
 
 
-def face(path, H):
-    s = H / 72.0
-    gf = ImageFont.truetype(path, int(round(84 * s)))
-    rf = ImageFont.truetype(path, int(round(34 * s)))
-    gw = int(round(52 * s))
+FIGURE = "0123456789."
+
+
+def figure(rf, H, shown):
+    """the figure's glyphs at one size: (levels, advance) per FIGURE character, right edges, bottom; checked against
+    Pillow's own string for every text in shown"""
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
-    gears = []
-    for g in GEARS:
-        bb = probe.textbbox((0, 0), g, font=gf)
-        xy = ((gw - (bb[2] - bb[0])) / 2 - bb[0], (H - (bb[3] - bb[1])) / 2 - bb[1])
-        gears.append(levels(draw_mask((gw * 3, H), xy, g, gf)))   # placed as in the strip: the box is absolute
-    digits = []
-    for d in "0123456789":
-        lv = levels(draw_mask((rf.size * 3, H * 2), (0, 0), d, rf))
-        adv = rf.getlength(d)
-        assert adv == int(adv), "a digit advance is not whole: per-glyph composition would not match"
-        digits.append((lv, int(adv)))
-    # The figure is placed by its bbox (right edge bb[2], bottom bb[3]); check that both follow from the digits,
-    # and that drawing digit by digit at whole advances is exactly Pillow's string, for every figure shown.
-    bottom = max(probe.textbbox((0, 0), d, font=rf)[3] for d in "0123456789")
-    for n in range(100):
-        t = "%d" % (n * 100)
+    glyphs = []
+    for c in FIGURE:
+        lv = levels(draw_mask((rf.size * 3, H * 2), (0, 0), c, rf))
+        adv = rf.getlength(c)
+        assert adv == int(adv), "an advance is not whole: per-glyph composition would not match"
+        glyphs.append((lv, int(adv)))
+    # The figure is placed by its bbox (right edge bb[2], bottom bb[3]); check that both follow from the glyphs,
+    # and that drawing glyph by glyph at whole advances is exactly Pillow's string, for every figure shown.
+    bottom = max(probe.textbbox((0, 0), t, font=rf)[3] for t in shown)
+    for t in shown:
         bb = probe.textbbox((0, 0), t, font=rf)
-        pen = sum(digits[int(c)][1] for c in t[:-1])
+        pen = sum(glyphs[FIGURE.index(c)][1] for c in t[:-1])
         assert bb[3] == bottom, t
         assert bb[2] == pen + probe.textbbox((0, 0), t[-1], font=rf)[2], t
         whole = draw_mask((rf.size * 6, H * 2), (8, 0), t, rf)
@@ -87,10 +83,27 @@ def face(path, H):
         x = 8
         for c in t:
             comp = ImageChops.lighter(comp, draw_mask(whole.size, (x, 0), c, rf))
-            x += digits[int(c)][1]
-        assert whole.tobytes() == comp.tobytes(), "digit composition differs for " + t
-    rights = [probe.textbbox((0, 0), d, font=rf)[2] for d in "0123456789"]
-    return gears, digits, rights, bottom
+            x += glyphs[FIGURE.index(c)][1]
+        assert whole.tobytes() == comp.tobytes(), "glyph composition differs for " + t
+    rights = [probe.textbbox((0, 0), c, font=rf)[2] for c in FIGURE]
+    return glyphs, rights, bottom
+
+
+def face(path, H):
+    s = H / 72.0
+    gf = ImageFont.truetype(path, int(round(84 * s)))
+    gw = int(round(52 * s))
+    probe = ImageDraw.Draw(Image.new("L", (1, 1)))
+    gears = []
+    for g in GEARS:
+        bb = probe.textbbox((0, 0), g, font=gf)
+        xy = ((gw - (bb[2] - bb[0])) / 2 - bb[0], (H - (bb[3] - bb[1])) / 2 - bb[1])
+        gears.append(levels(draw_mask((gw * 3, H), xy, g, gf)))   # placed as in the strip: the box is absolute
+    # The RPM figure: in thousands with one decimal ("6.3", the tachometer's x1000 scale) at 40, or in full
+    # ("6300") at 34. Both from 0 to 9900 in 100 RPM steps.
+    thousands = figure(ImageFont.truetype(path, int(round(40 * s))), H, ["%.1f" % (n / 10.0) for n in range(100)])
+    full = figure(ImageFont.truetype(path, int(round(34 * s))), H, ["%d" % (n * 100) for n in range(100)])
+    return gears, thousands, full
 
 
 def pack(data):
@@ -111,10 +124,14 @@ def main():
     lines.append("/* Do not edit. Coverage in 4 levels, 2 bits a pixel, row by row, first pixel in the low bits. */")
     lines.append("#ifndef SHIFT_GLYPHS_H\n#define SHIFT_GLYPHS_H\n\n#include <stdint.h>\n")
     lines.append("struct shift_glyph { int16_t x, y; uint16_t w, h; uint32_t at; };")
+    lines.append("/* The RPM figure's characters \"%s\", relative to the figure's drawing origin. */" % FIGURE)
+    lines.append("struct shift_figure {")
+    lines.append("    struct shift_glyph glyph[%d];" % len(FIGURE))
+    lines.append("    uint8_t advance[%d], right[%d]; /* whole-pixel advance; bbox right edge of the glyph alone */" % (len(FIGURE), len(FIGURE)))
+    lines.append("    uint8_t bottom;                /* bbox bottom of any figure */\n};")
+    lines.append('static const char kShiftFigure[] = "%s";' % FIGURE)
     lines.append("struct shift_face {\n    unsigned height;\n    struct shift_glyph gear[%d];   /* \"%s\", placed in the strip */" % (len(GEARS), GEARS))
-    lines.append("    struct shift_glyph digit[10];  /* relative to the figure's drawing origin */")
-    lines.append("    uint8_t advance[10], right[10]; /* whole-pixel advance; bbox right edge of the digit alone */")
-    lines.append("    uint8_t bottom;                /* bbox bottom of any figure */\n};\n")
+    lines.append("    struct shift_figure thousands, full;   /* \"6.3\" at 40 px (at 72), \"6300\" at 34 px */\n};\n")
     lines.append('static const char kShiftGears[] = "%s";' % GEARS)
     tab = blend_table()
     lines.append("/* paste of white F2F2EC, amber FFB000, red FF341C through coverage 0..3 over black, as 0xRRGGBB */")
@@ -131,11 +148,15 @@ def main():
         blob.extend(pack(data))
         return "{%d, %d, %d, %d, %d}" % (x, y, w, h, at)
     for H in HEIGHTS:
-        gears, digits, rights, bottom = face(a.font, H)
+        gears, thousands, full = face(a.font, H)
         g = ", ".join(add(lv) for lv in gears)
-        d = ", ".join(add(lv) for lv, _ in digits)
-        faces.append("    {%d, {%s},\n     {%s},\n     {%s}, {%s}, %d}," % (
-            H, g, d, ", ".join(str(adv) for _, adv in digits), ", ".join(map(str, rights)), bottom))
+
+        def fig(f):
+            glyphs, rights, bottom = f
+            return "{{%s},\n      {%s}, {%s}, %d}" % (", ".join(add(lv) for lv, _ in glyphs),
+                                                     ", ".join(str(adv) for _, adv in glyphs),
+                                                     ", ".join(map(str, rights)), bottom)
+        faces.append("    {%d, {%s},\n     %s,\n     %s}," % (H, g, fig(thousands), fig(full)))
     lines.append("static const uint8_t kShiftGlyphBits[%d] = {" % len(blob))
     for i in range(0, len(blob), 24):
         lines.append("    " + ", ".join("0x%02x" % b for b in blob[i:i + 24]) + ",")

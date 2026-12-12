@@ -14,7 +14,7 @@ enum { SHIFT_BAR_FILL,    /* filled up to the RPM: white, amber from 85 %, red f
 /* What one picture shows. Which tone and bar apply is decided by shift_light.c; the renderer only draws. */
 struct shift_strip_state {
     char gear;          /* one of "NRP12345678-" */
-    int rpm;            /* the figure, rounded down to 100 by the caller; < 0 unknown (no figure, empty bar) */
+    int rpm;            /* rounded down to 100 by the caller; < 0 unknown (no figure, empty bar) */
     unsigned shift;     /* the bar's full end */
     unsigned start;     /* the bar's empty end, below shift */
     unsigned tone;      /* SHIFT_TONE_* of the gear and the figure */
@@ -23,6 +23,7 @@ struct shift_strip_state {
     unsigned amber_pct, red_pct;   /* zone starts in % of the bar; 0 = 85 and 95 */
     int hide_gear, hide_rpm;       /* leave out the gear or the figure */
     int plain_digits;              /* gear and figure always white, whatever the zone */
+    int full_rpm;                  /* the figure as "6300" (34 px) instead of thousands, "6.3" (40 px) */
 };
 
 /* 1 when a strip of this height exists (72 or 96). */

@@ -16,7 +16,8 @@ FIX = Path(__file__).resolve().parent / "fixtures" / "shift_strip"
 # amber from 85 % of the bar, red at the shift point 6500; its "flash off" is the limiter's off phase here)
 STATES = {"idle": ("N", 850, "white", "fill"), "cruise": ("3", 3600, "white", "fill"),
           "amber": ("3", 6100, "amber", "fill"), "near": ("2", 6300, "amber", "fill"),
-          "shift": ("2", 6600, "red", "red"), "limiter-off": ("2", 6600, "red", "dark")}
+          "shift": ("2", 6600, "red", "red"), "limiter-off": ("2", 6600, "red", "dark"),
+          "near-full": ("2", 6300, "amber", "fill", "--full-rpm")}   # rpm_format=full: "6300" at 34 px
 
 
 def png_rgb(path):
@@ -55,10 +56,10 @@ def png_rgb(path):
 class ShiftStripTest(unittest.TestCase):
     def test_reference_pictures(self):
         for size in ((248, 72), (356, 96)):
-            for name, (gear, rpm, tone, bar) in STATES.items():
+            for name, (gear, rpm, tone, bar, *flags) in STATES.items():
                 with self.subTest(size=size, state=name):
                     w, h, want = png_rgb(FIX / ("%dx%d_%s.png" % (size[0], size[1], name)))
-                    got = subprocess.run([BUILD / "shift-strip-dump", str(w), str(h), gear, str(rpm), tone, bar],
+                    got = subprocess.run([BUILD / "shift-strip-dump", *flags, str(w), str(h), gear, str(rpm), tone, bar],
                                          capture_output=True, check=True, timeout=10).stdout
                     self.assertEqual(len(got), len(want))
                     off = [(i // 3 % w, i // 3 // w, abs(a - b)) for i, (a, b) in enumerate(zip(got, want)) if a != b]

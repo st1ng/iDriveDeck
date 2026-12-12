@@ -100,16 +100,21 @@ int shift_strip_render(uint32_t *px, unsigned w, unsigned h, const struct shift_
     }
 
     if (st->rpm >= 0 && !st->hide_rpm) {
+        /* In thousands with one decimal, like the tachometer's x1000 scale ("6.3"), or the full number ("6300");
+         * right-aligned to the bar's end, its bottom 4 px (at 72) above the picture's. */
+        const struct shift_figure *fig = st->full_rpm ? &f->full : &f->thousands;
         char t[8];
-        int shown = st->rpm / 100 * 100, n, pen = 0, ox, oy;
-        if (shown > 9900) shown = 9900;
-        n = snprintf(t, sizeof t, "%d", shown);
-        for (i = 0; i + 1 < (unsigned)n; ++i) pen += f->advance[t[i] - '0'];
-        ox = x1 - (pen + f->right[t[n - 1] - '0']);
-        oy = (int)h - r(4 * s) - f->bottom;
+        int shown = st->rpm / 100, n, pen = 0, ox, oy;
+        if (shown > 99) shown = 99;
+        if (st->full_rpm) n = snprintf(t, sizeof t, "%d", shown * 100);
+        else n = snprintf(t, sizeof t, "%d.%d", shown / 10, shown % 10);
+        for (i = 0; i + 1 < (unsigned)n; ++i) pen += fig->advance[strchr(kShiftFigure, t[i]) - kShiftFigure];
+        ox = x1 - (pen + fig->right[strchr(kShiftFigure, t[n - 1]) - kShiftFigure]);
+        oy = (int)h - r(4 * s) - fig->bottom;
         for (i = 0, pen = 0; i < (unsigned)n; ++i) {
-            glyph(px, w, h, &f->digit[t[i] - '0'], ox + pen, oy, tone);
-            pen += f->advance[t[i] - '0'];
+            const unsigned k = (unsigned)(strchr(kShiftFigure, t[i]) - kShiftFigure);
+            glyph(px, w, h, &fig->glyph[k], ox + pen, oy, tone);
+            pen += fig->advance[k];
         }
     }
     return 0;

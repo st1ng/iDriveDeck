@@ -46,6 +46,7 @@
       <raAction id="439" />
       <raAction id="440" />
       <raAction id="441" />
+      <raAction id="442" />
     </actions>
     <models>
       <raDataModel id="53" modelType="Richtext" />
@@ -285,6 +286,7 @@
           <button id="348" action="438" text="Move picture left" />
           <button id="349" action="439" text="Move picture right" />
           <button id="350" action="440" text="Picture rate: next" />
+          <button id="352" action="442" text="RPM figure: 6.3 / 6300" />
           <button id="351" action="441" text="Reset HUD settings" />
         </components>
       </hmiState>

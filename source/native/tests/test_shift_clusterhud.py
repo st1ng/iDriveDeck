@@ -167,14 +167,14 @@ class ShiftClusterhudTest(unittest.TestCase):
     def test_hud_settings_size_offset_and_switches(self):
         self.install_service()
         self.write_prefs(5, 1)
-        self.write_hud("size=216x72\nx_offset=-40\nshow_gear=0\ntone_digits=0\namber_pct=70\n")
+        self.write_hud("size=216x72\nx_offset=-40\nshow_gear=0\ntone_digits=0\namber_pct=70\nrpm_format=full\n")
         dump = self.dir / "dump"
         dump.mkdir()
         self.run_shift(5600, 100, 40, ["--clusterhud", str(self.prefs)], {"FAKE_CHS_DUMP": str(dump)})
         pictures = self.pictures()
         # centred in the 250-wide box at x 17, 40 to the left
         self.assertTrue(pictures and all(" 1 1 216x72 at -23,22 " in p for p in pictures), pictures)
-        got = subprocess.run([BUILD / "shift-strip-dump", "--hide-gear", "--plain", "--zones", "70", "95",
+        got = subprocess.run([BUILD / "shift-strip-dump", "--hide-gear", "--plain", "--full-rpm", "--zones", "70", "95",
                               "216", "72", "-", "5600", "amber", "fill"], capture_output=True, check=True).stdout
         self.assertEqual((dump / "0.rgb").read_bytes(), got)
 

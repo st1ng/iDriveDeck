@@ -1,5 +1,5 @@
 /* Writes one ShiftDeck strip as raw RGB to stdout:
- *   shift-strip-dump [--hide-gear] [--hide-rpm] [--plain] [--zones AMBER RED] W H GEAR RPM TONE BAR [TOP [SHIFT [START]]]
+ *   shift-strip-dump [--hide-gear] [--hide-rpm] [--plain] [--full-rpm] [--zones AMBER RED] W H GEAR RPM TONE BAR [TOP [SHIFT [START]]]
  * TONE white|amber|red, BAR fill|red|dark, TOP 1 for the top gear, zones in % of the bar. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +16,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[1], "--hide-gear")) st.hide_gear = 1;
         else if (!strcmp(argv[1], "--hide-rpm")) st.hide_rpm = 1;
         else if (!strcmp(argv[1], "--plain")) st.plain_digits = 1;
+        else if (!strcmp(argv[1], "--full-rpm")) st.full_rpm = 1;
         else if (!strcmp(argv[1], "--zones") && argc > 3) {
             st.amber_pct = (unsigned)atoi(argv[2]);
             st.red_pct = (unsigned)atoi(argv[3]);

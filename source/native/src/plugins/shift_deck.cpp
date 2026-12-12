@@ -19,7 +19,7 @@ const char kLegacyPreferences[]="/var/opt/hmi/data/ID5/ShiftDeck.prefs";
 // The HUD settings (src/common/shift_hud_prefs.h); the worker reads them every second.
 const char kHudPreferences[]="/var/opt/hmi/data/ID5/" SHIFT_HUD_PREFS_NAME;
 enum { kHudOutput, kHudDisplay, kHudGear, kHudRpm, kHudTone, kHudAnticipation, kHudBlink, kHudSize,
-       kHudLeft, kHudRight, kHudRate, kHudDefaults };
+       kHudLeft, kHudRight, kHudRate, kHudDefaults, kHudFormat };
 const unsigned kHudRates[]={0,5,10,20};
 const unsigned kEaseMs=50;
 }
@@ -175,6 +175,7 @@ class ShiftDeck : public bmw::PluginApp {
             break;
         }
         case kHudDefaults: shift_hud_prefs_defaults(&p); break;
+        case kHudFormat: p.rpm_full=!p.rpm_full; break;
         }
         char text[1024];
         int length=shift_hud_prefs_format(&p,text,sizeof text);
@@ -190,11 +191,11 @@ class ShiftDeck : public bmw::PluginApp {
         if (p.size_w) snprintf(size,sizeof size,"%ux%u",p.size_w,p.size_h); else strcpy(size,"automatic");
         if (p.max_fps) snprintf(rate,sizeof rate,"%u per second",p.max_fps); else strcpy(rate,"as fast as the HUD takes them");
         snprintf(text,sizeof text,
-                 "HUD output: %s. Display: %s. Gear: %s. RPM figure: %s. Digits in zone colour: %s. "
+                 "HUD output: %s. Display: %s. Gear: %s. RPM figure: %s (%s). Digits in zone colour: %s. "
                  "Early red: %s. Blink at limiter: %s. Size: %s. Offset: %d px (not on the MINI digital cluster). "
                  "Pictures: %s. More settings in " SHIFT_HUD_PREFS_NAME ".",
                  p.hud ? "on" : "off",displays[p.target<3 ? p.target : 0],p.show_gear ? "on" : "off",
-                 p.show_rpm ? "on" : "off",p.tone_digits ? "on" : "off",p.anticipation ? "on" : "off",
+                 p.show_rpm ? "on" : "off",p.rpm_full ? "6300" : "6.3",p.tone_digits ? "on" : "off",p.anticipation ? "on" : "off",
                  p.limiter_blink ? "on" : "off",size,p.x_offset,rate);
         label(59u,text);
     }
@@ -264,7 +265,7 @@ public:
 #define HUD(i) &Action::execImpl<ShiftDeck,&ShiftDeck::hudSetting<i> >
         const Handler hud[]={
             HUD(kHudOutput),HUD(kHudDisplay),HUD(kHudGear),HUD(kHudRpm),HUD(kHudTone),HUD(kHudAnticipation),
-            HUD(kHudBlink),HUD(kHudSize),HUD(kHudLeft),HUD(kHudRight),HUD(kHudRate),HUD(kHudDefaults)
+            HUD(kHudBlink),HUD(kHudSize),HUD(kHudLeft),HUD(kHudRight),HUD(kHudRate),HUD(kHudDefaults),HUD(kHudFormat)
         };
 #undef HUD
         for (unsigned i=0;i<sizeof hud/sizeof hud[0];++i) {

@@ -11,18 +11,18 @@ One picture on black, drawn by the worker (`src/workers/shift_strip.c`) and sent
 - **Size:** 248 x 72 where the display's picture box takes it (MINI F5x HUD), 356 x 96 on the MINI digital cluster. Everything scales by height / 72.
 - **Gear** on the left, in a column 52 px wide (at 72 px height), Barlow Condensed Bold 84 px.
 - **Shift bar** from x = 66 to the right edge less 2, 8 px from the top, 22 px high, in three zones with 3 px gaps: white `F2F2EC` up to 85 % of the bar, amber `FFB000` to 95 %, red `FF341C` to the end. The unlit part is the track, `2C2C2C`. The bar fills from 3000 RPM (empty) to the shift point (full).
-- **RPM figure** in 100 RPM steps (rounded down, at most 9900), Barlow Condensed Bold 34 px, right-aligned to the end of the bar, its baseline 4 px above the bottom.
+- **RPM figure** in thousands with one decimal, like the tachometer's x1000 r/min scale: 6300 shows `6.3`, 850 shows `0.8` (rounded down to 100 RPM, at most `9.9`). Barlow Condensed Bold 40 px, right-aligned to the end of the bar, its bottom 4 px above the picture's. The setting `rpm_format=full` shows the whole number instead (`6300`, 34 px).
 
 The picture has at most 8 colours, so the service's colour reduction changes nothing. The service encodes it in the unit's format: 0x83 rle16 on the MINI units (blue first on the MINI digital cluster). Measured C05 picture data, without the 4-byte size header:
 
-| State | 248 x 72 | 356 x 96 |
-| --- | --- | --- |
-| idle (N, 850) | 3572 B | 6188 B |
-| cruising (3rd, 3600) | 3988 B | 5828 B |
-| amber (3rd, 6100) | 3944 B | 5800 B |
-| near the shift point (2nd, 6300) | 3936 B | 5696 B |
-| shift point (2nd, 6600) and limiter phases | 3988 B | 5752 B |
-| top gear, bar full (6th, 6500) | 4396 B | 5776 B |
+| State | 248 x 72 | 356 x 96 | 248 x 72, `full` | 356 x 96, `full` |
+| --- | --- | --- | --- | --- |
+| idle (N, 850) | 3256 B | 6032 B | 3572 B | 6188 B |
+| cruising (3rd, 3600) | 3176 B | 4672 B | 3988 B | 5828 B |
+| amber (3rd, 6100) | 3252 B | 4724 B | 3944 B | 5800 B |
+| near the shift point (2nd, 6300) | 3104 B | 4864 B | 3936 B | 5696 B |
+| shift point (2nd, 6600) and limiter phases | 3176 B | 4776 B | 3988 B | 5752 B |
+| top gear, bar full (6th, 6500) | 3616 B | 4744 B | 4396 B | 5776 B |
 
 ## The shift light
 
@@ -58,6 +58,7 @@ In the car, **OPTIONS → Head-up display** on the ShiftDeck page has the switch
 | `max_fps` | `0` | 0 .. 50 | Picture rate: next (0, 5, 10, 20) | At most this many pictures a second; 0 = as fast as the display takes them. |
 | `show_gear` | `1` | 0, 1 | Gear on / off | The gear digit. |
 | `show_rpm` | `1` | 0, 1 | RPM figure on / off | The RPM figure. |
+| `rpm_format` | `thousands` | `thousands`, `full` | RPM figure: 6.3 / 6300 | `thousands`: `6.3` at 40 px, like the tachometer scale; `full`: `6300` at 34 px. Both change only every 100 RPM. |
 | `tone_digits` | `1` | 0, 1 | Digits in zone colour | Gear and figure in amber and red with the bar; 0 keeps them white. |
 | `start` | `3000` | 1000 .. 8000 | file | RPM where the bar starts filling (at least 500 below the shift point). |
 | `shift` | `0` | 0, 2000 .. 9900 | file | The global shift point; 0 = ShiftDeck's shift-light target from its own menu (6000 .. 8000). |
@@ -119,7 +120,7 @@ Uninstalling ShiftDeck removes `users/shiftdeck`. The service and its folder go 
 
 `native/build.sh` compiles `src/workers/shift_hud.c`, `shift_strip.c`, `shift_light.c`, `shift_gear.c` and `src/common/clusterhud_bind.c` into `shift-deck-qnx`. The contract header is vendored as `src/common/clusterhud/clusterhud.h` (clusterhud ABI 1, MIT, `third-party/clusterhud-LICENSE`). No clusterhud source is needed for the build.
 
-The worker has no font engine. `tools/shift_hud_glyphs.py` rasterises the gear letters and digits of Barlow Condensed Bold for both heights into `src/workers/shift_glyphs.h` (4 coverage levels, 2 bits a pixel), with the colour blend table. The generated header is committed; regenerate it only when the font or the sizes change:
+The worker has no font engine. `tools/shift_hud_glyphs.py` rasterises the gear letters, the digits and the decimal point of Barlow Condensed Bold for both heights and both figure forms into `src/workers/shift_glyphs.h` (4 coverage levels, 2 bits a pixel), with the colour blend table. The generated header is committed; regenerate it only when the font or the sizes change:
 
 ```sh
 python3 tools/shift_hud_glyphs.py --font BarlowCondensed-Bold.ttf    # needs Pillow
@@ -136,7 +137,7 @@ The service files come from a clusterhud build (`./build.sh` in a clusterhud che
 
 `make -C native test` runs:
 
-- `tests/test_shift_strip.py`: the C renderer against reference pictures at both sizes (idle, cruising, amber, near the shift point, shift point, limiter off phase), the top-gear bar without red, and the switches: gear or figure left out, white digits, other zone starts, no red zone.
+- `tests/test_shift_strip.py`: the C renderer against reference pictures at both sizes (idle, cruising, amber, near the shift point, shift point, limiter off phase, the full figure form), the top-gear bar without red, and the switches: gear or figure left out, white digits, other zone starts, no red zone.
 - `tests/test_shift_hud.c`: the shift light (zones, hysteresis on each boundary, steady red, the limiter blink by the clock, anticipation and its cap, per-gear shift points, the top gear, and each setting that changes them), the HUD settings file (defaults, every range, refused lines, the file the menu writes read back the same), the gear learner (learning, renumbering when a lower gear appears, unsteady ratios, saving and loading), the ShiftDeck settings reader and the picture size per car.
 - `tests/test_shift_clusterhud.py`: the worker on a simulated HSFZ gateway with `build/libfake-clusterhud.so`, a stand-in library that logs every call and can keep each picture. It checks the HUD picture pixel for pixel, the MINI digital cluster size, the HUD settings (output off, another size moved by an offset with the gear hidden and white digits, the cluster as target, the picture-rate cap), steady red at the shift point, the limiter blink, a busy service getting only the newest state, a car with no picture surface, no installed service, no `--clusterhud` switch (LaunchDeck), a missing library, and a service that never answers.
 
@@ -150,7 +151,7 @@ The desktop installer's Go tests (`go test ./...` in `tools/desktop-installer`) 
 
 ### Reference pictures
 
-The pictures in `native/tests/fixtures/shift_strip/` come from the reference renderer the design was approved with (a Pillow script, `strip(W, H, gear, rpm, shift, start, flash_on, aa)`), with two changes for the 85 % amber zone: the zone list `(0.0, 0.85, WHITE), (0.85, 0.95, AMBER), (0.95, 1.0, RED)` instead of 0.7 and 0.9, and the gear and figure turning amber from a fill of 0.85 instead of 0.7. Each picture is `strip(W, H, gear, rpm, flash_on=..., aa=3)` with the default shift point 6500 and start 3000, saved as PNG: `idle` N 850, `cruise` 3 3600, `amber` 3 6100, `near` 2 6300, `shift` 2 6600, `limiter-off` 2 6600 with `flash_on=False`. The plain states match pixel for pixel. Everything the reference renderer does not have (hysteresis, anticipation, the limiter, the top gear) has the C renderer and its tests as the reference.
+The pictures in `native/tests/fixtures/shift_strip/` come from the reference renderer the design was approved with (a Pillow script, `strip(W, H, gear, rpm, shift, start, flash_on, aa)`), with these changes: the zone list `(0.0, 0.85, WHITE), (0.85, 0.95, AMBER), (0.95, 1.0, RED)` instead of 0.7 and 0.9; the gear and figure turning amber from a fill of 0.85 instead of 0.7; and the figure in thousands, `rf = font(700, int(round(40 * s))); t = '%.1f' % (rpm // 100 / 10.0)` instead of `rf = font(700, int(round(34 * s))); t = '%d' % (rpm // 100 * 100)`. Each picture is `strip(W, H, gear, rpm, flash_on=..., aa=3)` with the default shift point 6500 and start 3000, saved as PNG: `idle` N 850, `cruise` 3 3600, `amber` 3 6100, `near` 2 6300, `shift` 2 6600, `limiter-off` 2 6600 with `flash_on=False`. `near-full` is 2 6300 with the original figure line (34 px, `%d`), for `rpm_format=full`. All of them match pixel for pixel. Everything the reference renderer does not have (hysteresis, anticipation, the limiter, the top gear) has the C renderer and its tests as the reference.
 
 ## Status
 

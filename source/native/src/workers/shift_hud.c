@@ -43,7 +43,7 @@ static int same(const struct shift_strip_state *a, const struct shift_strip_stat
     return a->gear == b->gear && a->rpm == b->rpm && a->shift == b->shift && a->start == b->start &&
            a->tone == b->tone && a->bar == b->bar && a->top_gear == b->top_gear && a->amber_pct == b->amber_pct &&
            a->red_pct == b->red_pct && a->hide_gear == b->hide_gear && a->hide_rpm == b->hide_rpm &&
-           a->plain_digits == b->plain_digits;
+           a->plain_digits == b->plain_digits && a->full_rpm == b->full_rpm;
 }
 
 int shift_hud_start(struct shift_hud *h, const char *prefs, const char *library)
@@ -182,6 +182,7 @@ static void picture(struct shift_hud *h, uint64_t now)
     want.hide_gear = !h->set.show_gear;
     want.hide_rpm = !h->set.show_rpm;
     want.plain_digits = !h->set.tone_digits;
+    want.full_rpm = h->set.rpm_full != 0;
     if (h->have_sent && same(&want, &h->sent)) return;   /* never the same picture twice */
     if (!h->have_drawn || !same(&want, &h->drawn)) {
         if (shift_strip_render(h->pixels, h->w, h->h, &want) != 0) { turn_off(h, "render", 0); return; }

@@ -262,6 +262,8 @@ static void test_hud_prefs(void)
     assert(shift_hud_prefs_set(&p, "hysteresis", "12x") == -1 && shift_hud_prefs_set(&p, "hysteresis", "") == -1);
     assert(shift_hud_prefs_set(&p, "hysteresis", "150 # comment") == 0 && p.hysteresis == 150);
     assert(shift_hud_prefs_set(&p, "show_gear", "0") == 0 && !p.show_gear);
+    assert(p.rpm_full == 0 && shift_hud_prefs_set(&p, "rpm_format", "full") == 0 && p.rpm_full == 1);
+    assert(shift_hud_prefs_set(&p, "rpm_format", "hundreds") == -1 && p.rpm_full == 1);
     /* round trip through the file the menu writes */
     p.amber_pct = 80; p.red_pct = 90;
     n = shift_hud_prefs_format(&p, text, sizeof text);

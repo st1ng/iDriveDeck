@@ -24,6 +24,7 @@ struct shift_hud_prefs {
     int x_offset;                /* px to the right of the centred position, where the unit honours x */
     unsigned max_fps;            /* 0 = as fast as the unit takes pictures */
     unsigned show_gear, show_rpm, tone_digits;
+    unsigned rpm_full;           /* rpm_format: 0 thousands ("6.3", the tachometer's x1000 scale), 1 full ("6300") */
     /* shift light */
     unsigned start;              /* the bar's empty end */
     unsigned shift;              /* 0 = ShiftDeck's shift-light target */
@@ -65,6 +66,12 @@ static inline int shift_hud_prefs_set(struct shift_hud_prefs *p, const char *key
         if (!strncmp(value, "auto", 4)) p->target = SHIFT_HUD_TARGET_AUTO;
         else if (!strncmp(value, "hud", 3)) p->target = SHIFT_HUD_TARGET_HUD;
         else if (!strncmp(value, "cluster", 7)) p->target = SHIFT_HUD_TARGET_CLUSTER;
+        else return -1;
+        return 0;
+    }
+    if (!strcmp(key, "rpm_format")) {
+        if (!strncmp(value, "thousands", 9)) p->rpm_full = 0;
+        else if (!strncmp(value, "full", 4)) p->rpm_full = 1;
         else return -1;
         return 0;
     }
@@ -167,11 +174,11 @@ static inline int shift_hud_prefs_format(const struct shift_hud_prefs *p, char *
     else strcpy(sz, "auto");
     n = snprintf(out, size,
                  "# ShiftDeck HUD settings (docs/CLUSTERHUD.md). Written by the ShiftDeck menu; numbers can be edited here.\n"
-                 "hud=%u\ntarget=%s\nsize=%s\nx_offset=%d\nmax_fps=%u\nshow_gear=%u\nshow_rpm=%u\ntone_digits=%u\n"
+                 "hud=%u\ntarget=%s\nsize=%s\nx_offset=%d\nmax_fps=%u\nshow_gear=%u\nshow_rpm=%u\nrpm_format=%s\ntone_digits=%u\n"
                  "start=%u\nshift=%u\nlimiter=%u\ntop_gear=%u\namber_pct=%u\nred_pct=%u\n"
                  "anticipation=%u\nreaction_ms=%u\nlead_max=%u\nhysteresis=%u\nlimiter_blink=%u\nblink_hz=%u\n",
                  p->hud, targets[p->target < 3 ? p->target : 0], sz, p->x_offset, p->max_fps, p->show_gear, p->show_rpm,
-                 p->tone_digits, p->start, p->shift, p->limiter, p->top_gear, p->amber_pct, p->red_pct,
+                 p->rpm_full ? "full" : "thousands", p->tone_digits, p->start, p->shift, p->limiter, p->top_gear, p->amber_pct, p->red_pct,
                  p->anticipation, p->reaction_ms, p->lead_max, p->hysteresis, p->limiter_blink, p->blink_hz);
     if (n < 0 || (size_t)n >= size) return -1;
     used = (size_t)n;
