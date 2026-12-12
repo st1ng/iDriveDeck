@@ -16,3 +16,9 @@ sh build-release.sh template /absolute/path/to/output
 The release script runs the Go tests, makes an ad-hoc signed universal macOS
 application and builds the two Windows executables. CarPlay Advanced is fetched
 from st1ng's pinned GitHub release on request.
+
+To include the optional head-up display service for ShiftDeck, add
+`--clusterhud /absolute/path/to/clusterhud/plugin` (the `plugin/` folder of a
+clusterhud `./build.sh`: `libclusterhud-svc.so`, `libclusterhud.so`,
+`clusterhud.version`). Without it the installer refuses the option. The rules
+it follows on the head unit are in `source/docs/CLUSTERHUD.md`.

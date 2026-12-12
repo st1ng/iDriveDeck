@@ -56,6 +56,7 @@ code{display:block;overflow-wrap:anywhere;margin-bottom:1rem}
 <label><input type="checkbox" name="apps" value="XDriveControl">xDrive Control (experimental)</label>
 <label><input type="checkbox" name="apps" value="RoadJet">Road Jet (1280 × 480)</label>
 <label><input type="checkbox" name="apps" value="BEAMer">BEAMer (1280 × 480)</label>
+<label><input type="checkbox" id="clusterhud">ShiftDeck in the head-up display (optional: installs the shared clusterhud service)</label>
 </fieldset>
 <fieldset id="remove-menus" class="options" hidden disabled>
 <legend>Menus to uninstall</legend>
@@ -208,7 +209,8 @@ form.addEventListener('submit', event => {
        Version: entry ? '' : byID('version').value, DisplayResolution: byID(entry ? 'entry-resolution' : 'resolution').value,
        EntryNav: entry, EntryPassword: entry ? byID('entry-password').value : '',
        Fullscreen: full, Uninstall: removing,
-       CheckOnly: checkOnly, WiFi: byID('adapter').value === 'wifi'});
+       CheckOnly: checkOnly, WiFi: byID('adapter').value === 'wifi',
+       ClusterHUD: !removing && !full && !entry && byID('clusterhud').checked && apps.includes('ShiftDeck')});
 });
 dialog.addEventListener('close', () => {
   const request = pending;

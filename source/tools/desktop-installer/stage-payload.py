@@ -109,8 +109,30 @@ def compact_entry_archive(data, width=800, height=480):
     return output.getvalue()
 
 
-def stage(repo, qnx_fileops, installer, fullscreen=None, entrynav=None):
+CLUSTERHUD_FILES = ("libclusterhud-svc.so", "libclusterhud.so", "clusterhud.version")
+
+
+def stage_clusterhud(plugin, payload):
+    """The optional clusterhud service for ShiftDeck in the head-up display: plugin/ of a clusterhud build."""
+    target = payload / "clusterhud"
+    if target.exists():
+        shutil.rmtree(target)
+    if plugin is None:
+        return
+    version = (plugin / "clusterhud.version").read_text().strip()
+    if not re.fullmatch(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})", version):
+        raise ValueError(f"clusterhud.version is not major.minor.patch: {version!r}")
+    target.mkdir(parents=True)
+    for name in CLUSTERHUD_FILES:
+        data = (plugin / name).read_bytes()
+        if not data or (name.endswith(".so") and data[:4] != b"\x7fELF"):
+            raise ValueError(f"Invalid clusterhud file: {name}")
+        (target / name).write_bytes(data)
+
+
+def stage(repo, qnx_fileops, installer, fullscreen=None, entrynav=None, clusterhud=None):
     payload = installer / "payload"
+    stage_clusterhud(clusterhud, payload)
     layouts = payload / "layouts"
     if layouts.exists():
         shutil.rmtree(layouts)
@@ -199,5 +221,8 @@ if __name__ == "__main__":
     parser.add_argument("qnx_fileops", type=Path)
     parser.add_argument("--fullscreen", type=Path, help="Full-screen bundle to stage for all supported panels")
     parser.add_argument("--entrynav", type=Path, help="Verified EntryNav2 archives and SHA256.json")
+    parser.add_argument("--clusterhud", type=Path,
+                        help="plugin/ of a clusterhud build: the optional head-up display service for ShiftDeck")
     args = parser.parse_args()
-    stage(args.repo, args.qnx_fileops, Path(__file__).resolve().parent, args.fullscreen, args.entrynav)
+    stage(args.repo, args.qnx_fileops, Path(__file__).resolve().parent, args.fullscreen, args.entrynav,
+          args.clusterhud)

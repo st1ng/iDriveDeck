@@ -435,6 +435,12 @@ func install(r remoteRunner, gateway string, screen panel, recoverLock bool, sel
 }
 
 func installReplacing(r remoteRunner, gateway string, screen panel, recoverLock, replaceAll bool, selection ...plugin) (string, error) {
+	return installWith(r, gateway, screen, recoverLock, replaceAll, nil, selection...)
+}
+
+// installWith also publishes extra files in the named plugin folders (the clusterhud client library in ShiftDeck's).
+func installWith(r remoteRunner, gateway string, screen panel, recoverLock, replaceAll bool,
+	extra map[string]map[string][]byte, selection ...plugin) (string, error) {
 	if len(selection) == 0 {
 		selection = apps
 	}
@@ -529,6 +535,10 @@ func installReplacing(r remoteRunner, gateway string, screen panel, recoverLock,
 					return tx, fmt.Errorf("missing bundled layout for %s: %w", app.name, err)
 				}
 			}
+			filesData[name] = data
+		}
+		for name, data := range extra[app.name] {
+			expected = append(expected, name)
 			filesData[name] = data
 		}
 		if app.name == "ID6LibraryLab" {

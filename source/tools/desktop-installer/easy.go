@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -14,6 +15,7 @@ type request struct {
 	Head, Gateway, Local, Fingerprint   string
 	Version, DisplayResolution          string
 	WiFi, CheckOnly, Uninstall, CarPlay bool
+	ClusterHUD                          bool // ShiftDeck in the head-up display: install the clusterhud service
 }
 
 type outcome struct {
@@ -65,6 +67,15 @@ func perform(in request) outcome {
 	var selection []plugin
 	var entrySelection []entryMenu
 	var err error
+	var hud clusterHUDPayload
+	if in.ClusterHUD {
+		if in.EntryNav || in.Fullscreen || in.Uninstall || !slices.Contains(in.Apps, "ShiftDeck") {
+			return fail(errors.New("The head-up display option installs with the ShiftDeck menu on NBT Evo."))
+		}
+		if hud, err = bundledClusterHUD(bundled); err != nil {
+			return fail(err)
+		}
+	}
 	if in.EntryNav {
 		if in.CarPlay || in.Fullscreen || in.WiFi || strings.TrimSpace(in.Head) == "" || in.EntryPassword == "" ||
 			(in.DisplayResolution != "" && in.DisplayResolution != "1280x480" && in.DisplayResolution != "800x480") {
@@ -169,11 +180,20 @@ func perform(in request) outcome {
 			}
 			return fail(err)
 		}
+		hudNote := ""
+		if slices.ContainsFunc(selection, func(p plugin) bool { return p.name == "ShiftDeck" }) {
+			if hudNote, err = uninstallClusterHUD(runner); err != nil {
+				hudNote = err.Error()
+			}
+			if hudNote != "" {
+				hudNote = "\n" + hudNote
+			}
+		}
 		if count == 0 {
-			return outcome{State: "uninstalled", Message: "None of the selected menus are installed."}
+			return outcome{State: "uninstalled", Message: "None of the selected menus are installed." + hudNote}
 		}
 		return outcome{State: "uninstalled", Message: fmt.Sprintf(
-			"Removed %d selected menus. Restart iDrive while parked. Backup on head unit: %s", count, backup)}
+			"Removed %d selected menus. Restart iDrive while parked. Backup on head unit: %s", count, backup) + hudNote}
 	}
 	result := inspect(runner, settings, checkGateway)
 	if !result.Ready {
@@ -195,7 +215,11 @@ func perform(in request) outcome {
 		}
 		return outcome{State: "checked", Message: fmt.Sprintf("%s (%s). Gateway: %s. Selected connectors are available.\n%s", result.Version, result.Display, target.Gateway, result.Result)}
 	}
-	backup, err := installReplacing(runner, target.Gateway, result.screen, false, true, selection...)
+	var extra map[string]map[string][]byte
+	if in.ClusterHUD {
+		extra = clusterHUDPluginFiles(hud)
+	}
+	backup, err := installWith(runner, target.Gateway, result.screen, false, true, extra, selection...)
 	if err != nil {
 		if backup != "" {
 			return fail(fmt.Errorf("%w. Head-unit transaction folder %s", err, backup))
@@ -207,6 +231,15 @@ func perform(in request) outcome {
 		len(selection), result.Version, result.Display, backup)
 	if !approvedFrameworkPair(result.pair) || (in.Fullscreen && result.pair != profiles["NBTevo_N18032I"]) {
 		message += "\nEarly beta: verify menu loading on this firmware while parked."
+	}
+	if in.ClusterHUD {
+		note, err := installClusterHUDService(runner, backup, hud)
+		if err != nil {
+			// The menus are in; ShiftDeck works on the iDrive screen without the service.
+			return outcome{State: "installed", Message: message + "\nThe head-up display service could not be installed (" +
+				err.Error() + "). ShiftDeck works on the iDrive screen without it."}
+		}
+		message += "\n" + note
 	}
 	return outcome{State: "installed", Message: message}
 }

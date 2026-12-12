@@ -18,6 +18,10 @@
 
 Display layouts follow Andreas Boehm’s measured RHMI coordinate rules.
 
+### Optional: ShiftDeck in the head-up display
+
+With ShiftDeck selected, the box **ShiftDeck in the head-up display** (off by default) also installs the shared [clusterhud](https://github.com/inotbarnacle/iDriveDeck/blob/main/source/docs/CLUSTERHUD.md) service. ShiftDeck then shows the gear, a shift bar and the RPM in the head-up display while its page is open; **OPTIONS → Head-up display** in ShiftDeck switches it and its parts. A newer service that another app (such as CarPlay Advanced) installed is kept, never replaced with an older one. Uninstalling ShiftDeck removes the service only when no other app uses it and this installer put it in. The option needs an installer build that includes the service. It has been tested on a computer only, not yet in a car.
+
 ## Uninstall
 
 1. Before removing an app, set the vehicle controls to the state you want to keep. Re-enable temporary SSH if iDrive has since rebooted.
