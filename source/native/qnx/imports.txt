@@ -146,4 +146,3 @@ libc.so.3 free
 libc.so.3 getpid
 libc.so.3 lseek
 libc.so.3 read
-libc.so.3 spawnle

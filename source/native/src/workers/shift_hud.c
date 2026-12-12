@@ -3,7 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { ST_CAPS, ST_CLAIM, ST_PROBE, ST_READY, ST_OFF };
+/* ST_WAIT: nothing can be shown now (no display takes the picture yet, a refusal, no room): asked again after a pause that
+ * grows up to SHIFT_HUD_RETRY_MAX_MS, at once on CAPS_CHANGED or after a service restart. Only the user's settings switch the
+ * HUD off; ST_OFF is the end of the run (no service at all). */
+enum { ST_CAPS, ST_CLAIM, ST_PROBE, ST_READY, ST_WAIT, ST_OFF };
 
 static const char kAppDir[] = "/var/opt/hmi/data/ID5/Plugins/ShiftDeck";
 
@@ -82,20 +85,29 @@ void shift_hud_sample(struct shift_hud *h, uint64_t now, int rpm, int kph)
     shift_light_sample(&h->light, now, rpm);
 }
 
-static void turn_off(struct shift_hud *h, const char *why, int code)
+static void take_down(struct shift_hud *h);
+
+/* Nothing can be shown for now: the picture down, the area given back, everything asked again later. */
+static void wait_retry(struct shift_hud *h, uint64_t now, const char *why, int code)
 {
-    if (h->state == ST_OFF) return;
-    h->state = ST_OFF;
+    if (h->state == ST_WAIT || h->state == ST_OFF) return;
+    take_down(h);
+    if (h->claimed) h->api.release(h->chs, (uint8_t)h->display, (uint8_t)h->area);
+    h->claimed = 0;
+    h->state = ST_WAIT;
+    h->retry_wait = h->retry_wait ? h->retry_wait * 2u : SHIFT_HUD_RETRY_MS;
+    if (h->retry_wait > SHIFT_HUD_RETRY_MAX_MS) h->retry_wait = SHIFT_HUD_RETRY_MAX_MS;
+    h->retry_ms = now + h->retry_wait;
     if (code == CHS_E_TOO_BIG || code == CHS_E_UNSUPPORTED) {
         struct chs_limit limit;
         memset(&limit, 0, sizeof limit);
         h->api.last_limit(h->chs, &limit);
-        fprintf(stderr, "clusterhud: off (%s %d, limit %u %d/%d)\n", why, code, limit.what, (int)limit.asked,
-                (int)limit.limit);
-    } else fprintf(stderr, "clusterhud: off (%s %d)\n", why, code);
+        fprintf(stderr, "clusterhud: waiting (%s %d, limit %u %d/%d), again in %u ms\n", why, code, limit.what,
+                (int)limit.asked, (int)limit.limit, h->retry_wait);
+    } else fprintf(stderr, "clusterhud: waiting (%s %d), again in %u ms\n", why, code, h->retry_wait);
 }
 
-static void events(struct shift_hud *h)
+static void events(struct shift_hud *h, uint64_t now)
 {
     struct chs_event ev;
     unsigned n;
@@ -103,11 +115,17 @@ static void events(struct shift_hud *h)
         int rc = h->api.poll(h->chs, &ev);
         if (rc <= 0) break;
         h->answered = 1;
-        if (ev.type == CHS_EV_REFUSED && h->state >= ST_PROBE && ev.display == h->display && ev.area == h->area &&
-            (!strcmp(ev.app, "claim") || !strcmp(ev.app, "bitmap")))
-            turn_off(h, ev.app, -(int)ev.detail);
-        else if (ev.type == CHS_EV_CAPS_CHANGED && (h->state == ST_READY || h->state == ST_PROBE))
-            h->state = ST_PROBE;   /* the box may have been measured: size again */
+        if (ev.type == CHS_EV_REFUSED && (h->state == ST_PROBE || h->state == ST_READY) && ev.display == h->display &&
+            ev.area == h->area && (!strcmp(ev.app, "claim") || !strcmp(ev.app, "bitmap"))) {
+            if (ev.detail == (uint8_t)-CHS_E_BUSY) h->have_sent = 0;   /* not taken after all: the newest state again */
+            else wait_retry(h, now, ev.app, -(int)ev.detail);
+        } else if (ev.type == CHS_EV_CAPS_CHANGED || ev.type == CHS_EV_RESTARTED) {
+            if (h->state == ST_WAIT) {
+                h->state = ST_CAPS;            /* the family or its displays may be known now */
+                fprintf(stderr, "clusterhud: %s, asking again\n",
+                        ev.type == CHS_EV_RESTARTED ? "service restarted" : "capabilities changed");
+            } else if (h->state == ST_READY || h->state == ST_PROBE) h->state = ST_PROBE;   /* size again */
+        }
     }
 }
 
@@ -185,7 +203,7 @@ static void picture(struct shift_hud *h, uint64_t now)
     want.full_rpm = h->set.rpm_full != 0;
     if (h->have_sent && same(&want, &h->sent)) return;   /* never the same picture twice */
     if (!h->have_drawn || !same(&want, &h->drawn)) {
-        if (shift_strip_render(h->pixels, h->w, h->h, &want) != 0) { turn_off(h, "render", 0); return; }
+        if (shift_strip_render(h->pixels, h->w, h->h, &want) != 0) { wait_retry(h, now, "render", 0); return; }
         h->drawn = want;
         h->have_drawn = 1;
     }
@@ -197,9 +215,10 @@ static void picture(struct shift_hud *h, uint64_t now)
         h->sent_ms = now;
         h->have_sent = 1;
         h->shown = 1;
+        h->retry_wait = 0;   /* shown: the next wait starts short again */
         ++h->pictures;
     } else if (rc == CHS_E_NO_CLAIM) h->state = ST_CLAIM;
-    else if (rc != CHS_E_BUSY && rc != CHS_E_NOSVC) turn_off(h, "bitmap", rc);
+    else if (rc != CHS_E_BUSY && rc != CHS_E_NOSVC) wait_retry(h, now, "bitmap", rc);
 }
 
 int shift_hud_step(struct shift_hud *h, uint64_t now)
@@ -212,11 +231,15 @@ int shift_hud_step(struct shift_hud *h, uint64_t now)
         (void)shift_hud_read_prefs(h->prefs, &h->target, &h->metric);
         if (h->hud_path[0]) (void)shift_hud_prefs_read(&h->set, h->hud_path);
         shift_light_config(&h->light_cfg, &h->set, h->target);
-        if (h->state == ST_READY || h->state == ST_PROBE) {
+        if (h->state == ST_WAIT && (h->set.target != h->on_target || h->set.size_w != h->on_w ||
+                                    h->set.size_h != h->on_h)) {
+            h->state = ST_CAPS;   /* the user changed what to show: try at once */
+        } else if (h->state == ST_READY || h->state == ST_PROBE) {
             if (h->set.target != h->on_target) {
                 /* another display: the picture down, the area given back, chosen again */
                 take_down(h);
-                h->api.release(h->chs, (uint8_t)h->display, (uint8_t)h->area);
+                if (h->claimed) h->api.release(h->chs, (uint8_t)h->display, (uint8_t)h->area);
+                h->claimed = 0;
                 h->state = ST_CAPS;
             } else if (h->set.size_w != h->on_w || h->set.size_h != h->on_h || h->set.x_offset != h->on_x_offset) {
                 take_down(h);
@@ -229,14 +252,16 @@ int shift_hud_step(struct shift_hud *h, uint64_t now)
         h->gears_saved_ms = now;
         (void)shift_gear_save(&h->gear, h->gears_path);
     }
-    events(h);
+    events(h, now);
+    if (h->state == ST_WAIT && now >= h->retry_ms) h->state = ST_CAPS;
     if (h->state == ST_CAPS) {
         static struct chs_caps caps;
         rc = h->api.caps(h->chs, &caps);
         if (rc == CHS_OK) {
             h->answered = 1;
             h->on_target = h->set.target;
-            if (choose(h, &caps, h->set.target) != 0) { turn_off(h, "no display takes the picture", 0); }
+            /* the first answer may come before the service knows the car: wait, CAPS_CHANGED follows */
+            if (choose(h, &caps, h->set.target) != 0) wait_retry(h, now, "no display takes the picture", 0);
             else {
                 h->state = ST_CLAIM;
                 snprintf(h->family, sizeof h->family, "%s", caps.family);
@@ -245,8 +270,8 @@ int shift_hud_step(struct shift_hud *h, uint64_t now)
     }
     if (h->state == ST_CLAIM) {
         rc = h->api.claim(h->chs, (uint8_t)h->display, (uint8_t)h->area, CHS_KIND_BITMAP, 0);
-        if (rc == CHS_OK) h->state = ST_PROBE;
-        else if (rc != CHS_E_PENDING && rc != CHS_E_NOSVC) turn_off(h, "claim", rc);
+        if (rc == CHS_OK) { h->state = ST_PROBE; h->claimed = 1; }
+        else if (rc != CHS_E_PENDING && rc != CHS_E_NOSVC) wait_retry(h, now, "claim", rc);
     }
     if (h->state == ST_PROBE) {
         struct chs_bitmap_info bi;
@@ -256,7 +281,7 @@ int shift_hud_step(struct shift_hud *h, uint64_t now)
             h->on_w = h->set.size_w; h->on_h = h->set.size_h; h->on_x_offset = h->set.x_offset;
             if (shift_hud_strip_size(h->family, &bi, h->set.size_w, h->set.size_h, &w, &hh) != 0 || w > SHIFT_HUD_MAX_W ||
                 hh > SHIFT_HUD_MAX_H) {
-                turn_off(h, "no room for the picture", 0);
+                wait_retry(h, now, "no room for the picture", 0);
             } else {
                 int x = bi.nominal.x + ((int)bi.nominal.w - (int)w) / 2 + h->set.x_offset,
                     y = bi.nominal.y + ((int)bi.nominal.h - (int)hh) / 2;
@@ -270,7 +295,7 @@ int shift_hud_step(struct shift_hud *h, uint64_t now)
                 fprintf(stderr, "clusterhud: %s, picture %ux%u at %d,%d on display %u area %u\n", h->family, w, hh, x, y,
                         h->display, h->area);
             }
-        } else if (rc != CHS_E_PENDING && rc != CHS_E_NOSVC) turn_off(h, "probe", rc);
+        } else if (rc != CHS_E_PENDING && rc != CHS_E_NOSVC) wait_retry(h, now, "probe", rc);
     }
     if (h->state == ST_READY) picture(h, now);
     if (h->state == ST_OFF || (!h->answered && now - h->started_ms >= SHIFT_HUD_GIVE_UP_MS)) {

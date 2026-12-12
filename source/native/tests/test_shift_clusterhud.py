@@ -201,11 +201,38 @@ class ShiftClusterhudTest(unittest.TestCase):
         self.assertGreaterEqual(len(sums), 2)
         self.assertTrue(all(a != b for a, b in zip(sums, sums[1:])), sums)
 
+    def test_waits_for_the_display_on_the_first_service_start(self):
+        # the first caps answer comes before the service has found the car: no picture yet, but not off for good
+        self.install_service()
+        self.write_prefs(5, 1)
+        err = self.run_shift(6000, 100, 120, ["--clusterhud", str(self.prefs)], {"FAKE_CHS_MODE": "late"})
+        calls = self.calls()
+        self.assertIn("caps none", calls)
+        self.assertIn("event caps_changed", calls)
+        self.assertIn("waiting (no display takes the picture", err)
+        self.assertNotIn("clusterhud: off", err)
+        self.assertGreaterEqual(len(self.pictures()), 1)
+        self.assertGreater(calls.index(self.pictures()[0]), calls.index("event caps_changed"))
+
+    def test_a_refused_picture_is_tried_again(self):
+        self.install_service()
+        self.write_prefs(5, 1)
+        err = self.run_shift(6000, 100, 200, ["--clusterhud", str(self.prefs)], {"FAKE_CHS_MODE": "refused"})
+        calls = self.calls()
+        self.assertIn("event refused busy", calls)
+        self.assertIn("event refused arg", calls)
+        self.assertNotIn("clusterhud: off", err)
+        self.assertIn("waiting (bitmap -2", err)
+        after = calls[calls.index("event refused arg"):]
+        self.assertTrue(any(c.startswith("release") for c in after), after)   # the area given back while waiting
+        self.assertTrue(any(c.startswith("bitmap ") and "remove" not in c for c in after), after)   # and shown again
+
     def test_no_picture_surface(self):
         self.install_service()
         self.write_prefs(5, 1)
         err = self.run_shift(4000, 100, 30, ["--clusterhud", str(self.prefs)], {"FAKE_CHS_FAMILY": "g30-high"})
         self.assertIn("no display takes the picture", err)
+        self.assertNotIn("clusterhud: off", err)   # waiting, asked again later; never latched off
         self.assertFalse(any(c.startswith(("claim", "bitmap")) for c in self.calls()))
         self.assertEqual(self.calls()[-1], "close")
 

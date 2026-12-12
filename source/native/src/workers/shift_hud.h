@@ -20,6 +20,8 @@ enum { SHIFT_HUD_STALE_MS = 750,        /* the plugin's DRIVE_STALE_MS: an older
        SHIFT_HUD_DELIVERY_MS = 100,     /* one picture's way to the glass, for the shift light's anticipation */
        SHIFT_HUD_PREFS_MS = 1000,       /* settings are read again this often */
        SHIFT_HUD_GEARS_SAVE_MS = 60000, /* learnt gear ratios are written at most this often, and at the end */
+       SHIFT_HUD_RETRY_MS = 1000,       /* nothing can be shown: asked again after this, doubling each time ... */
+       SHIFT_HUD_RETRY_MAX_MS = 16000,  /* ... up to this (CAPS_CHANGED or a service restart: at once) */
        SHIFT_HUD_MAX_W = 356, SHIFT_HUD_MAX_H = 96 };
 
 /* The ShiftDeck settings file: 'G', 1, target index (0..20 = 6000..8000 RPM), metric. 0 read, -1 not. */
@@ -51,6 +53,9 @@ struct shift_hud {
     char family[24];                        /* the car as clusterhud names it */
     struct shift_strip_state sent, drawn;   /* last picture the service took; the picture in pixels[] */
     int have_sent, have_drawn, shown;
+    int claimed;                            /* the area is claimed (given back while waiting) */
+    unsigned retry_wait;                    /* the pause before asking again; 0 after a picture was shown */
+    uint64_t retry_ms;                      /* when to ask again (ST_WAIT) */
     unsigned pictures;                      /* pictures the service took, for the log */
     uint32_t pixels[SHIFT_HUD_MAX_W * SHIFT_HUD_MAX_H];
 };

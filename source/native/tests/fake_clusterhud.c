@@ -4,6 +4,9 @@
  *                          mini-digital: only the cluster's MAP takes pictures, 356 x 144; g30-high: no picture surface)
  *   FAKE_CHS_MODE=nosvc    the service never answers
  *   FAKE_CHS_MODE=busy     every other picture is refused with CHS_E_BUSY (the previous one still going out)
+ *   FAKE_CHS_MODE=late     the first two answers to chs_caps know no display yet (the service has not found the car);
+ *                          CAPS_CHANGED follows once it does, as the real service sends it
+ *   FAKE_CHS_MODE=refused  the first picture gets a REFUSED event with CHS_E_BUSY, the second one with CHS_E_ARG
  *   FAKE_CHS_DUMP=dir      each picture taken is written there as raw RGB, <n>.rgb */
 #define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
@@ -12,7 +15,7 @@
 #include <string.h>
 #include "clusterhud/clusterhud.h"
 
-struct chs { int asked, probes, pictures, calls; };
+struct chs { int asked, probes, pictures, calls, answered, changed, refusals; };
 static struct chs session;
 
 static void say(const char *format, ...)
@@ -47,7 +50,30 @@ chs_t *chs_open(const char *app_id, uint32_t abi)
 
 void chs_close(chs_t *c) { (void)c; say("close\n"); }
 
-int chs_poll(chs_t *c, struct chs_event *ev) { (void)c; (void)ev; return mode("nosvc") ? CHS_E_NOSVC : 0; }
+int chs_poll(chs_t *c, struct chs_event *ev)
+{
+    if (mode("nosvc")) return CHS_E_NOSVC;
+    if (mode("late") && c->answered >= 2 && !c->changed) {
+        c->changed = 1;
+        say("event caps_changed\n");
+        if (ev) { memset(ev, 0, sizeof *ev); ev->type = CHS_EV_CAPS_CHANGED; }
+        return 1;
+    }
+    if (mode("refused") && c->refusals < c->pictures && c->refusals < 2) {
+        int busy = c->refusals++ == 0;
+        say("event refused %s\n", busy ? "busy" : "arg");
+        if (ev) {
+            memset(ev, 0, sizeof *ev);
+            ev->type = CHS_EV_REFUSED;
+            ev->display = CHS_DISPLAY_HUD;
+            ev->area = CHS_AREA_SIDE;
+            ev->detail = (uint8_t)(busy ? -CHS_E_BUSY : -CHS_E_ARG);
+            snprintf(ev->app, sizeof ev->app, "bitmap");
+        }
+        return 1;
+    }
+    return 0;
+}
 
 int chs_caps(chs_t *c, struct chs_caps *out)
 {
@@ -56,6 +82,11 @@ int chs_caps(chs_t *c, struct chs_caps *out)
     memset(out, 0, sizeof *out);
     out->size = sizeof *out;
     snprintf(out->family, sizeof out->family, "%s", family());
+    if (mode("late") && c->answered++ < 2) {   /* the service is up but has not detected the car yet */
+        snprintf(out->family, sizeof out->family, "%s", "");
+        say("caps none\n");
+        return CHS_OK;
+    }
     if (!strcmp(family(), "mini-digital")) {
         out->display[CHS_DISPLAY_CLUSTER].installed = 1;
         out->display[CHS_DISPLAY_CLUSTER].area[CHS_AREA_MAP].installed = CHS_KIND_BITMAP | CHS_KIND_VIDEO;
