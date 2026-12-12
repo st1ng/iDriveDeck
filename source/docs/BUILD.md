@@ -56,6 +56,10 @@ sh native/build.sh
 
 The script builds the native libraries and diagnostic workers. The dashboard diagnostic workers use the [MOST fallback](MOST.md), which loads the DSI library at runtime. The ShiftDeck worker loads the [clusterhud](CLUSTERHUD.md) client library at runtime when that service is installed. Set `CLUSTERHUD_LIB` to copy a clusterhud-built `libclusterhud.so` into `native/out/`. The worker draws its HUD picture itself; the gear and digit glyphs come from `tools/shift_hud_glyphs.py`, which writes the committed `src/workers/shift_glyphs.h` (only needed when the font or sizes change). For the desktop installer's optional head-up display service, run `stage-payload.py` with `--clusterhud <clusterhud plugin folder>`. The MHD+ Suite package also includes a dedicated Exhaust Flap worker as `MhdMaps/exhaust-flap-worker-qnx`. It uses the PR #29 commands and the shared HSFZ-to-MOST fallback. Use `tools/merge_exhaust_flap_page.py` to assemble the submenu from the original flap artwork and the MHD+ Suite image archive. The packaged XML and matching image archives must be deployed together.
 
+### ShiftDeck without the QNX SDK
+
+`sh native/build-clang.sh` builds the ShiftDeck worker (`shift-deck-qnx`) and plugin (`libShiftDeck.so`) into `native/out/clang/` with clang and ld.lld, without qcc or any QNX file; with `CLUSTERHUD_SRC` it also builds the clusterhud client library. The frameworks are optional there (`NBTEVO_FRAMEWORKS_DIR` only adds a byte-for-byte check of the link). How it works, what it checks and how it differs from the qcc build: [CLUSTERHUD.md](CLUSTERHUD.md#without-the-qnx-sdk). Every other worker and plugin still needs the licensed toolchain above.
+
 Run `make -C native assets` from the source directory to regenerate the BoostDeck layout and dial artwork. The target uses the base artwork from the dashboard package and stages the matching MHD and ShiftDeck images alongside their manifests. The alert chime is a separate invocation of the BoostDeck worker and uses the
 head unit's preferred QNX PCM playback route.
 [QNX PCM playback documentation](https://www.qnx.com/developers/docs/6.5.0SP1/neutrino/audio/pcm.html)

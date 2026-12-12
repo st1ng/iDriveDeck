@@ -1,0 +1,12 @@
+// <string> for bmw_list.h: getCapabilities takes `const std::string &`, which must mangle as `RKSs` like the HMI's
+// frameworks (GCC 4.4 libstdc++: std::basic_string<char, std::char_traits<char>, std::allocator<char> >, no inline
+// namespace). A declaration is enough: the plugin only passes the reference on.
+#ifndef QNX_CXX_STRING
+#define QNX_CXX_STRING
+namespace std {
+template <class C> struct char_traits;
+template <class T> class allocator;
+template <class C, class T, class A> class basic_string;
+typedef basic_string<char, char_traits<char>, allocator<char> > string;
+}
+#endif

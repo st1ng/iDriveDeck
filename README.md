@@ -28,6 +28,8 @@ Full-screen ID6 adds **My Vehicle → ID6 App Updates**. That menu will be used 
 
 [Build and release source](source/docs/RELEASE-BUILD.md) covers the standard NBT Evo apps, full-screen apps, and EntryNav2 ports.
 
+ShiftDeck's worker and plugin also build without the QNX SDK, with clang and ld.lld (`source/native/build-clang.sh`, see [Build and deploy](source/docs/BUILD.md#shiftdeck-without-the-qnx-sdk)); the other apps still need the licensed QNX 6.5 toolchain.
+
 ## Features
 
 

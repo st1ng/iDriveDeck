@@ -133,6 +133,24 @@ The service files come from a clusterhud build (`./build.sh` in a clusterhud che
 - `CLUSTERHUD_LIB=/path/to/plugin/libclusterhud.so native/build.sh` copies the client library to `native/out/libclusterhud.so`.
 - `stage-payload.py ... --clusterhud /path/to/plugin` stages `libclusterhud-svc.so`, `libclusterhud.so` and `clusterhud.version` into the desktop installer's payload. Without it, the installer is built without the head-up display option's files and refuses the option.
 
+### Without the QNX SDK
+
+`native/build-clang.sh` builds ShiftDeck's head-unit parts with clang and ld.lld, without qcc or any QNX file, the way nbtevo-carplay-advanced and clusterhud build theirs:
+
+```sh
+native/build-clang.sh                                        # out/clang/shift-deck-qnx, out/clang/libShiftDeck.so
+CLUSTERHUD_SRC=$HOME/src/clusterhud native/build-clang.sh    # also out/clang/libclusterhud.so (clusterhud's own build.sh)
+```
+
+It needs a clang with the ARM target, `ld.lld` (from LLVM or a rustup toolchain; `LLD=` to choose one) and an objdump that reads ARM ELF (`llvm-objdump`, or Apple's `objdump`; `OBJDUMP=`).
+
+- **Headers.** `native/qnx/include` has the few C library declarations these sources use. Each QNX value says where it was checked, mostly against the call sites of the qcc-built `shift-deck-qnx` and `libShiftDeck.so` of the release package (see `qnx/include/README.md`).
+- **Libraries.** The parts are linked against soname stand-ins made from `native/qnx/imports.txt`, which lists every symbol a part may import and the head-unit library that exports it. The unit resolves the imports when it loads the part. The NEEDED lists are the qcc build's: the worker `libm.so.2 libsocket.so.3 libc.so.3`, the plugin `libAppFramework.A.so libCoreFramework.A.so libm.so.2 libsocket.so.3 libstdc++.so.6 libc.so.3`. With `NBTEVO_FRAMEWORKS_DIR` set, the plugin is also linked against the real frameworks and must come out byte-identical (stripped).
+- **Run time.** `qnx/crt0.S` starts the worker the way qcc's start code does (`_init_libc`, `main`, `exit`). `qnx/rt.c` and `qnx/rt_div.S` hold hidden copies of the helpers clang calls (block copies, integer division, 64-bit integer to double), so no part imports an `__aeabi_*` name.
+- **Checks.** The script fails unless each part is a 32-bit ARM EABI5 file of the right type, has exactly the NEEDED list above, has only `R_ARM_RELATIVE`, `R_ARM_GLOB_DAT`, `R_ARM_JUMP_SLOT` and `R_ARM_ABS32` relocations, imports no `__aeabi_*` helper and nothing outside `imports.txt`, and the worker's PT_INTERP is `/usr/lib/ldqnx.so.2`. It prints each part's imports.
+
+Differences from the qcc build: no symbol version on the socket imports (qcc's links ask for `libsocket.so.2`), no RTTI or exceptions in the plugin, and the helpers qcc takes from GCC's static libgcc come from `qnx/rt.c` instead. The other workers and plugins, and `gaugedeck-fileops` (static), are still built only by `native/build.sh` with the SDK. Neither build of ShiftDeck has run on a head unit yet.
+
 ## Host tests
 
 `make -C native test` runs:
@@ -156,7 +174,7 @@ The pictures in `native/tests/fixtures/shift_strip/` come from the reference ren
 ## Status
 
 - Host-tested only. It has not run on a head unit or in a car.
-- The QNX build of the worker is not compiled in this tree without the licensed toolchain. The new files use only calls the worker already makes (`dlopen`, `stdio`, `rint` from libm).
+- The worker and the plugin compile for the unit with `native/build-clang.sh` (no SDK); the files it makes have not been loaded on a head unit or in the emulator. The qcc build (`native/build.sh`) is not compiled in this tree without the licensed toolchain.
 - If the ShiftDeck worker is the first clusterhud client after a boot, it starts the service with the worker's environment. That environment has `LD_LIBRARY_PATH` with `/opt/sys/lib`, which the service's MOST back end needs, but not the DSI variables of the media processes. Whether the service then reaches the HUD terminal has not been checked on a car.
 - The HUD shows ShiftDeck only while the ShiftDeck page is open, because that is when the worker runs.
 - The **Head-up display** menu was checked with a host compile of the plugin only; its buttons and text have not been seen on an iDrive screen.
